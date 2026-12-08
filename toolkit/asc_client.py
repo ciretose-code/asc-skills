@@ -2,10 +2,9 @@
 """Shared App Store Connect API client for every script in this toolkit.
 
 One copy, used by every app. Nothing here names an app: the project is found
-from the working directory, by walking up to the nearest **`asc.json`** (or
-from `$ASC_CONFIG`), and everything app-specific — bundle id, platforms,
-locales, where the copy and images live — is read from that file. See
-`asc.example.json`.
+from `--config <file>`, else `$ASC_CONFIG`, else by walking up to the nearest
+**`asc.json`**. Everything app-specific — bundle id, platforms, locales, where
+the copy and images live — is read from that file. See `asc.example.json`.
 
 Credentials are looked up in this order, first hit wins per value:
 
@@ -19,6 +18,7 @@ Credentials are looked up in this order, first hit wins per value:
 """
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import sys
@@ -59,11 +59,40 @@ DEFAULT_PATHS = {
 
 # -- Project config ------------------------------------------------------------
 
+def config_from_argv(argv: list[str] | None = None) -> str | None:
+    """The `--config` value, if this process was given one.
+
+    Read straight from argv because project config is loaded at import, before
+    each script builds its ArgumentParser. `add_config_argument` still registers
+    the flag so `--help` documents it and argparse accepts it.
+    """
+    args = list(sys.argv[1:] if argv is None else argv)
+    for index, arg in enumerate(args):
+        if arg == "--":
+            break
+        if arg == "--config" and index + 1 < len(args):
+            return args[index + 1]
+        if arg.startswith("--config="):
+            return arg.split("=", 1)[1]
+    return None
+
+
+def add_config_argument(parser: argparse.ArgumentParser) -> None:
+    """Register `--config`. The file was already loaded by `find_config`."""
+    parser.add_argument(
+        "--config",
+        metavar="FILE",
+        help="project config (default: $ASC_CONFIG, else the nearest asc.json)",
+    )
+
+
 def find_config() -> Path | None:
-    explicit = os.environ.get("ASC_CONFIG")
+    explicit = config_from_argv() or os.environ.get("ASC_CONFIG")
     if explicit:
         path = Path(explicit).expanduser().resolve()
-        return path if path.exists() else None
+        if not path.is_file():
+            sys.exit(f"project config not found: {path}")
+        return path
     here = Path.cwd().resolve()
     for folder in (here, *here.parents):
         candidate = folder / "asc.json"

@@ -23,7 +23,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from asc_client import (ASC, APP_PLATFORMS, CONFIG, LOCALES, PLATFORMS,  # noqa: E402
-                        project_version)
+                        add_config_argument, project_version)
 from app_screenshots import FAMILIES  # noqa: E402  (display types)
 
 LOCALE = LOCALES[0]
@@ -56,6 +56,7 @@ def check(ok: bool, label: str, detail: str = "", *, blocker: bool = True) -> No
 def main() -> None:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    add_config_argument(parser)
     parser.add_argument("--bundle-id")
     parser.add_argument("--platform", choices=PLATFORMS, default=APP_PLATFORMS[0])
     parser.add_argument("--version", help="version string (default: the editable version "

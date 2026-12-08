@@ -23,7 +23,7 @@ from __future__ import annotations
 import argparse
 import sys
 
-from asc_client import ASC, CONFIG, require_bundle_id
+from asc_client import ASC, CONFIG, add_config_argument, require_bundle_id
 
 # Capabilities the app expects, from asc.json:  "capabilities": {"ICLOUD": "why"}
 INTERESTING = dict(CONFIG.get("capabilities") or {})
@@ -62,6 +62,7 @@ def report(api: ASC, identifier: str) -> tuple[str, set[str]]:
 def main() -> None:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    add_config_argument(parser)
     parser.add_argument("--bundle-id", action="append",
                         help="App ID to check (repeatable; default: asc.json bundleId + extraBundleIds)")
     parser.add_argument("--enable", metavar="CAPABILITY", action="append", default=[],

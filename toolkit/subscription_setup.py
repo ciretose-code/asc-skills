@@ -39,7 +39,8 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from asc_client import ASC, product_prefix, project_path, storekit  # noqa: E402  (shared auth)
+from asc_client import (ASC, add_config_argument, product_prefix,  # noqa: E402  (shared auth)
+                        project_path, storekit)
 
 REVIEW_DIR = project_path("iapReview")
 PRODUCT_PREFIX = product_prefix()
@@ -285,6 +286,7 @@ def ensure_availability(plan: Plan, sub_id: str | None) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    add_config_argument(parser)
     parser.add_argument("--apply", action="store_true",
                         help="actually write; without it this only prints the plan")
     parser.add_argument("--bundle-id")

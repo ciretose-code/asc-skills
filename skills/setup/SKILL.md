@@ -17,8 +17,10 @@ scripts live in this plugin, at `<this skill's base directory>/../../toolkit`
 - **Dry run is the default.** Writes need `--apply`. Always run the dry run first,
   show the user the plan, and get a yes before `--apply` — it writes to the live
   store, and some things (Family Sharing on, a submission) cannot be undone.
-- Run from anywhere inside the project; the scripts walk up to `asc.json`
-  (or honour `$ASC_CONFIG`).
+- Run from anywhere inside the project. Scripts use the nearest `asc.json`.
+  When the config file has another name, pass it on every command:
+  `python3 $T/status.py --config asc.macos.json`. `--config` wins over
+  `$ASC_CONFIG`.
 - **`--help` is the interface.** Run it before inventing flags:
   `python3 $T/<script>.py --help` or `zsh $T/<script>.sh --help`.
 - If `python3` fails with an SSL/`_ssl` import error (a broken pyenv/Homebrew

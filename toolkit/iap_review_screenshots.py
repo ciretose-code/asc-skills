@@ -33,7 +33,7 @@ from pathlib import Path
 import requests
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from asc_client import ASC, API, product_prefix, project_path  # noqa: E402  (shared auth)
+from asc_client import ASC, API, add_config_argument, product_prefix, project_path  # noqa: E402  (shared auth)
 
 SHOTS_DIR = project_path("iapReview")
 PRODUCT_PREFIX = product_prefix()
@@ -162,6 +162,7 @@ def delivery_state(api: ASC, asset_id: str, tries: int = 12) -> str:
 def main() -> None:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    add_config_argument(parser)
     parser.add_argument("--apply", action="store_true", help="actually upload")
     parser.add_argument("--replace", action="store_true",
                         help="delete an existing screenshot and upload again")
