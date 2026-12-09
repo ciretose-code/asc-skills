@@ -70,7 +70,7 @@ APP="${4:-}"
 HERE="${0:A:h}"
 
 if [[ -z "${BUNDLE_ID:-}" ]]; then
-  BUNDLE_ID=$(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import asc_client as a; print(a.BUNDLE_ID or "")' "$HERE" "${CONFIG_ARG[@]}")
+  BUNDLE_ID=$(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import asc_client as a; a.ensure_config(); print(a.BUNDLE_ID or "")' "$HERE" "${CONFIG_ARG[@]}")
 fi
 [[ -n "$BUNDLE_ID" ]] || { echo "no BUNDLE_ID (set it, or add bundleId to asc.json)"; exit 1; }
 

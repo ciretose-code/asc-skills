@@ -23,9 +23,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from asc_client import (ASC, APP_PLATFORMS, CONFIG, LOCALES, PLATFORMS,  # noqa: E402
-                        add_config_argument, project_version)
+                        add_config_argument, ensure_config, project_version)
 from app_screenshots import FAMILIES  # noqa: E402  (display types)
 
+ensure_config()
 LOCALE = LOCALES[0]
 DEVICES = set(CONFIG.get("devices") or ("iphone",))
 

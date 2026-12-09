@@ -23,9 +23,10 @@ from __future__ import annotations
 import argparse
 import sys
 
-from asc_client import ASC, CONFIG, add_config_argument, require_bundle_id
+from asc_client import ASC, CONFIG, add_config_argument, ensure_config, require_bundle_id
 
 # Capabilities the app expects, from asc.json:  "capabilities": {"ICLOUD": "why"}
+ensure_config()
 INTERESTING = dict(CONFIG.get("capabilities") or {})
 
 

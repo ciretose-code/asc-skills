@@ -65,15 +65,27 @@ def config_from_argv(argv: list[str] | None = None) -> str | None:
     Read straight from argv because project config is loaded at import, before
     each script builds its ArgumentParser. `add_config_argument` still registers
     the flag so `--help` documents it and argparse accepts it.
+
+    Argparse abbreviates long options by default, so a unique prefix such as
+    `--conf` or `--c` is the same flag. This has to accept those prefixes too:
+    otherwise argparse runs the command against `$ASC_CONFIG` or the nearest
+    `asc.json` while the user named a different file.
     """
     args = list(sys.argv[1:] if argv is None else argv)
     for index, arg in enumerate(args):
         if arg == "--":
             break
-        if arg == "--config" and index + 1 < len(args):
+        if not arg.startswith("--"):
+            continue
+        name, sep, value = arg[2:].partition("=")
+        # A prefix of "config", not a longer option and not `--create`.
+        if not name or not "config".startswith(name):
+            continue
+        if sep:
+            return value
+        if index + 1 < len(args):
             return args[index + 1]
-        if arg.startswith("--config="):
-            return arg.split("=", 1)[1]
+        return None
     return None
 
 
@@ -86,18 +98,45 @@ def add_config_argument(parser: argparse.ArgumentParser) -> None:
     )
 
 
+# Set when `--config` or a non-blank `$ASC_CONFIG` does not name a file.
+# Reported by `ensure_config` on first use, not while this module is imported:
+# `images.py check|flatten|fit` only needs canvas sizes from `app_screenshots`.
+_CONFIG_ERROR: str | None = None
+
+
+def ensure_config() -> None:
+    """Exit if an explicit project file was missing or empty.
+
+    Import stays quiet so commands that never read the project can still run.
+    Anything that would otherwise continue with an empty config calls this first.
+    """
+    if _CONFIG_ERROR:
+        sys.exit(_CONFIG_ERROR)
+
+
 def find_config() -> Path | None:
-    # None means the option was absent. An empty string is an explicit path and
-    # must fail here, not fall through to $ASC_CONFIG or asc.json.
+    """`--config`, else a non-blank `$ASC_CONFIG`, else the nearest `asc.json`.
+
+    `None` from `config_from_argv` means the option was absent. An empty
+    `--config` value is an explicit path and must not fall through to
+    `$ASC_CONFIG` or `asc.json`. A blank `$ASC_CONFIG` is unset, matching the
+    old `if explicit:` check, so the search still walks up to `asc.json`.
+    """
+    global _CONFIG_ERROR
+    _CONFIG_ERROR = None
     chosen = config_from_argv()
     if chosen is None:
-        chosen = os.environ.get("ASC_CONFIG")
+        env = os.environ.get("ASC_CONFIG")
+        if env and env.strip():
+            chosen = env
     if chosen is not None:
         if not chosen.strip():
-            sys.exit("project config not found: (empty path)")
+            _CONFIG_ERROR = "project config not found: (empty path)"
+            return None
         path = Path(chosen).expanduser().resolve()
         if not path.is_file():
-            sys.exit(f"project config not found: {path}")
+            _CONFIG_ERROR = f"project config not found: {path}"
+            return None
         return path
     here = Path.cwd().resolve()
     for folder in (here, *here.parents):
@@ -119,16 +158,19 @@ PRIMARY_LOCALE: str = LOCALES[0]
 
 def project_path(key: str) -> Path:
     """A project folder or file named in asc.json `paths`, or its default."""
+    ensure_config()
     value = (CONFIG.get("paths") or {}).get(key) or DEFAULT_PATHS[key]
     return (REPO / value).resolve()
 
 
 def product_prefix() -> str:
     """Product ids are `<prefix><suffix>`; the prefix defaults to `<bundleId>.`."""
+    ensure_config()
     return CONFIG.get("productPrefix") or (f"{BUNDLE_ID}." if BUNDLE_ID else "")
 
 
 def require_bundle_id(given: str | None) -> str:
+    ensure_config()
     bundle = given or BUNDLE_ID
     if not bundle:
         where = CONFIG_PATH or "no asc.json found above the current directory"
@@ -137,6 +179,7 @@ def require_bundle_id(given: str | None) -> str:
 
 
 def storekit_path() -> Path:
+    ensure_config()
     name = CONFIG.get("storekit")
     if name:
         return (REPO / name).resolve()
@@ -166,6 +209,7 @@ def project_version() -> str | None:
     two build configurations, so a count is a tie.
     """
     import re
+    ensure_config()
     proj = CONFIG.get("xcodeproj")
     candidates = [REPO / proj] if proj else sorted(REPO.glob("*.xcodeproj"))
     versions: set = set()
@@ -227,6 +271,7 @@ def token() -> str:
 
 class ASC:
     def __init__(self) -> None:
+        ensure_config()
         self.session = requests.Session()
         self.session.headers["Authorization"] = f"Bearer {token()}"
 

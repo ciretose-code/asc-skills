@@ -45,7 +45,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from asc_client import (ASC, APP_PLATFORMS, CONFIG, LOCALES, PLATFORMS,  # noqa: E402
                         add_config_argument, alpha_problem, delivery_state,
-                        dimensions, md5, project_path, upload)
+                        dimensions, ensure_config, md5, project_path, upload)
 
 # family -> (screenshotDisplayType, platform, known canvases (portrait w x h), note)
 FAMILIES = {
@@ -84,6 +84,7 @@ def images_in(folder: Path) -> list:
 
 def files_for(root: Path, family: str, locale: str) -> tuple:
     """(files, source label) for one family in one locale."""
+    ensure_config()
     patterns = ((CONFIG.get("screenshots") or {}).get("patterns") or {})
     if family in patterns:
         rx = re.compile(patterns[family])
