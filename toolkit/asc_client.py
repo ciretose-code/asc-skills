@@ -87,9 +87,15 @@ def add_config_argument(parser: argparse.ArgumentParser) -> None:
 
 
 def find_config() -> Path | None:
-    explicit = config_from_argv() or os.environ.get("ASC_CONFIG")
-    if explicit:
-        path = Path(explicit).expanduser().resolve()
+    # None means the option was absent. An empty string is an explicit path and
+    # must fail here, not fall through to $ASC_CONFIG or asc.json.
+    chosen = config_from_argv()
+    if chosen is None:
+        chosen = os.environ.get("ASC_CONFIG")
+    if chosen is not None:
+        if not chosen.strip():
+            sys.exit("project config not found: (empty path)")
+        path = Path(chosen).expanduser().resolve()
         if not path.is_file():
             sys.exit(f"project config not found: {path}")
         return path
