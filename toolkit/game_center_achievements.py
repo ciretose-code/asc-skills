@@ -681,6 +681,7 @@ def main() -> None:
         description=__doc__,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
+    asc_client.add_config_argument(parser)
     parser.add_argument(
         "--apply",
         action="store_true",

@@ -44,8 +44,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from asc_client import (ASC, APP_PLATFORMS, CONFIG, LOCALES, PLATFORMS,  # noqa: E402
-                        alpha_problem, delivery_state, dimensions, md5,
-                        project_path, upload)
+                        add_config_argument, alpha_problem, delivery_state,
+                        dimensions, ensure_config, md5, project_path, upload)
 
 # family -> (screenshotDisplayType, platform, known canvases (portrait w x h), note)
 FAMILIES = {
@@ -84,6 +84,7 @@ def images_in(folder: Path) -> list:
 
 def files_for(root: Path, family: str, locale: str) -> tuple:
     """(files, source label) for one family in one locale."""
+    ensure_config()
     patterns = ((CONFIG.get("screenshots") or {}).get("patterns") or {})
     if family in patterns:
         rx = re.compile(patterns[family])
@@ -143,6 +144,7 @@ def print_families() -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    add_config_argument(parser)
     parser.add_argument("--apply", action="store_true", help="actually upload")
     parser.add_argument("--replace", action="store_true",
                         help="delete every existing screenshot in the chosen sets first")

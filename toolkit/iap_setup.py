@@ -38,8 +38,8 @@ from __future__ import annotations
 import argparse
 import sys
 
-from asc_client import (ASC, product_prefix, project_path, require_bundle_id,
-                        storekit, storekit_path)
+from asc_client import (ASC, add_config_argument, product_prefix, project_path,
+                        require_bundle_id, storekit, storekit_path)
 
 # App Store Connect's documented limits. Checking locally names the offending
 # product instead of returning a 409 that doesn't say which one.
@@ -137,6 +137,7 @@ def current_price(api, iap_id: str) -> str | None:
 def main() -> None:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    add_config_argument(parser)
     parser.add_argument("--apply", action="store_true",
                         help="actually write; without it this only prints the plan")
     parser.add_argument("--locale", default="en-US")

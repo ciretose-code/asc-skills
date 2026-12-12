@@ -50,7 +50,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from asc_client import (ASC, APP_PLATFORMS, EDITABLE, LOCALES, PLATFORMS, TOOLKIT,  # noqa: E402
-                        project_path)
+                        add_config_argument, project_path)
 
 LISTING_DIR = project_path("listing")
 BASE_PLATFORM = APP_PLATFORMS[0]  # the platform <locale>.txt describes
@@ -258,6 +258,7 @@ def push_locale(api: ASC, app: str, info: dict, version: dict, locale: str, args
 def main() -> None:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    add_config_argument(parser)
     parser.add_argument("--apply", action="store_true",
                         help="actually write; without it this only prints a diff")
     parser.add_argument("--locale", action="append",

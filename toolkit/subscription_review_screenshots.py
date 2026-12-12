@@ -33,7 +33,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from asc_client import ASC, API, product_prefix, project_path  # noqa: E402
+from asc_client import ASC, API, add_config_argument, product_prefix, project_path  # noqa: E402
 from iap_review_screenshots import md5, upload  # noqa: E402  (same asset flow)
 
 SHOTS_DIR = project_path("iapReview")
@@ -105,6 +105,7 @@ def push(api: ASC, sub: dict, path: Path, args) -> int:
 def main() -> None:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    add_config_argument(parser)
     parser.add_argument("--apply", action="store_true")
     parser.add_argument("--replace", action="store_true",
                         help="delete an existing screenshot first")

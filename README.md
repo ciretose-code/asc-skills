@@ -33,7 +33,8 @@ In each project, run `/asc:setup`.
 ## Toolkit
 
 All scripts are **dry run by default** (`--apply` writes), read current state
-first and are safe to re-run. Run them from anywhere inside a project.
+first and are safe to re-run. Run them from anywhere inside a project. Pass
+`--config <file>` to use a config other than the nearest `asc.json`.
 Every command documents its flags via `--help`
 (`python3 toolkit/<script>.py --help` or `zsh toolkit/<script>.sh --help`).
 

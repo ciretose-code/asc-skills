@@ -5,7 +5,7 @@ set -eu
 
 usage() {
   cat <<'EOF'
-Usage: capture_simctl.sh <device-name-or-udid> <out-dir> <shots-file> [app-path]
+Usage: capture_simctl.sh [--config FILE] <device-name-or-udid> <out-dir> <shots-file> [app-path]
 
 Capture App Store screenshots on a simulator by relaunching the app into each
 screen with launch arguments — no UI automation needed.
@@ -20,8 +20,11 @@ Arguments:
   shots-file   One shot per line (see format below)
   app-path     Optional path to a built .app (default: newest Debug build)
 
+Options:
+  --config FILE  Project config (default: $ASC_CONFIG, else the nearest asc.json)
+
 Environment:
-  BUNDLE_ID    default: "bundleId" from the nearest asc.json
+  BUNDLE_ID    default: "bundleId" from --config, else $ASC_CONFIG, else asc.json
   SETUP_HOOK   script run once after install + first launch, with
                $UDID $BUNDLE_ID $CONTAINER exported
   APPEARANCE   light | dark (default: light)
@@ -36,23 +39,38 @@ shots-file format — one shot per line:
 
 Examples:
   capture_simctl.sh "iPhone 17 Pro Max" out/iphone shots.txt
+  capture_simctl.sh --config asc.macos.json "iPhone 17 Pro Max" out/iphone shots.txt
   APPEARANCE=dark capture_simctl.sh "$UDID" out/dark shots.txt ./MyApp.app
 EOF
 }
 
-if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
-  usage
-  exit 0
-fi
+CONFIG_ARG=()
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -h|--help) usage; exit 0 ;;
+    --config)
+      [[ $# -ge 2 ]] || { echo "--config needs a file"; exit 1; }
+      CONFIG_ARG=(--config "$2")
+      shift 2
+      ;;
+    --config=*)
+      CONFIG_ARG=(--config "${1#--config=}")
+      shift
+      ;;
+    --) shift; break ;;
+    -*) echo "unknown option: $1"; usage >&2; exit 1 ;;
+    *) break ;;
+  esac
+done
 
-DEV="${1:?usage: capture_simctl.sh <device> <out-dir> <shots-file> [app-path]  (try --help)}"
+DEV="${1:?usage: capture_simctl.sh [--config FILE] <device> <out-dir> <shots-file> [app-path]  (try --help)}"
 OUT="${2:?out dir}"
 SHOTS="${3:?shots file}"
 APP="${4:-}"
 HERE="${0:A:h}"
 
 if [[ -z "${BUNDLE_ID:-}" ]]; then
-  BUNDLE_ID=$(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import asc_client as a; print(a.BUNDLE_ID or "")' "$HERE")
+  BUNDLE_ID=$(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import asc_client as a; a.ensure_config(); print(a.BUNDLE_ID or "")' "$HERE" "${CONFIG_ARG[@]}")
 fi
 [[ -n "$BUNDLE_ID" ]] || { echo "no BUNDLE_ID (set it, or add bundleId to asc.json)"; exit 1; }
 
