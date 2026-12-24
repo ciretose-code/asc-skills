@@ -16,7 +16,7 @@ instead of drifting across per-project copies.
 
 Then, once per machine: put the App Store Connect API key in `~/.config/asc/.env`
 (template: `toolkit/.env.example`) and `python3 -m pip install -r toolkit/requirements.txt`
-(Python 3.11 or newer; versions are pinned with hashes).
+(Python 3.12 or newer; versions are pinned with hashes).
 In each project, run `/asc:setup`.
 
 ## Skills

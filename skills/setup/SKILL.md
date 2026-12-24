@@ -44,7 +44,7 @@ scripts live in this plugin, at `<this skill's base directory>/../../toolkit`
       `ASC_KEY_ID`, and `ASC_KEY_PATH` (path to the `.p8`, or paste the PEM
       inline). A project `.env` or legacy `Scripts/asc/.env` overrides this
       file, so delete stale ones.
-2. **Deps:** `python3 -m pip install -r $T/requirements.txt` (Python 3.11+).
+2. **Deps:** `python3 -m pip install -r $T/requirements.txt` (Python 3.12+).
 3. **Project config:** copy `$T/asc.example.json` to the repo root as `asc.json`.
    Fill `bundleId`, `platforms` (`IOS`, `MAC_OS`, `TV_OS`, `VISION_OS`),
    `devices` (`iphone`, `ipad`, `watch` — drives required screenshot sets),
