@@ -38,7 +38,8 @@ try:
     import requests
     from dotenv import load_dotenv
 except ImportError:
-    sys.exit("Install dependencies first:  pip install -r requirements.txt")
+    sys.exit("Install dependencies first:  python3 -m pip install -r "
+             f"{Path(__file__).resolve().parent / 'requirements.txt'}")
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import asc_client  # noqa: E402  (loads credentials from the usual .env files)
