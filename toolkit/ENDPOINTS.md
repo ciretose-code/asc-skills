@@ -38,7 +38,7 @@ Three steps: **reserve** (POST fileName + fileSize → `uploadOperations`),
   create with `POST /v1/appScreenshotSets` (`screenshotDisplayType`) before
   reserving into it.
 
-## Asset Library (header and search results images)
+## Asset Library (header and search results images, iPhone Duo screenshots)
 
 Uploading and placing a universal image is proven live; replacing one is not. A good placement on a
 draft version reads back as `ACTIVE`, a state the API description does not list.
@@ -49,6 +49,10 @@ draft version reads back as `ACTIVE`, a state the API description does not list.
 - `POST /v1/appAssetLibraryPlacements` ties an image to an `appStoreVersionLocalization` with
   `placementType` `PRODUCT_PAGE_HEADER_ASSET` or `APP_STORE_SEARCH_RESULTS_ASSET`, one each.
   Read them back at `/v1/appStoreVersionLocalizations/{id}/placements`.
+- **iPhone Duo has no `screenshotDisplayType`.** Its screenshots go here: `category`
+  `APP_SCREENSHOTS_AND_PREVIEWS`, `placementType` `APP_SCREENSHOT`, `placementGroup`
+  `IPHONE_DUO_PROFILE`. Placed one after another, they read back in that order. Screenshots uploaded
+  to ordinary sets also show up as placements, in their own groups: filter by group before deleting.
 - `GET /v1/appAssetLibraryRefData` lists every accepted size and format: check it when Apple adds one.
 
 ## In-app purchases

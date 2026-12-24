@@ -328,6 +328,54 @@ class SubmitTests(ApiTestCase):
         self.assertEqual(self.store.writes(), [])
 
 
+class DuoScreenshotTests(ApiTestCase):
+    PLACED = "/v1/appStoreVersionLocalizations/en/placements"
+
+    def setUp(self) -> None:
+        super().setUp()
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name).resolve()
+        (self.root / "iphoneduo").mkdir()
+        from PIL import Image
+        for number in (1, 2):
+            Image.new("RGB", (1398, 2034), (number, 0, 0)).save(self.root / f"iphoneduo/0{number}.png")
+        self.store.routes |= {
+            self.PLACED: [row("appAssetLibraryPlacements", "phone", placementType="APP_SCREENSHOT",
+                              placementGroup="IPHONE_DYNAMIC_ISLAND_LARGE_PROFILE")],
+            "/v1/apps/app/assetLibrary": row("appAssetLibraries", "lib"),
+            "/v1/appAssetLibraries/lib/images": [],
+            "/v1/appAssetLibraryImages/new": row("appAssetLibraryImages", "new", state="COMPLETE"),
+        }
+
+    def run_duo(self, *argv: str) -> tuple:
+        return self.run_main(app_screenshots, "--dir", str(self.root), "--locale", "en-US",
+                             "--only", "iphoneduo", *argv)
+
+    def test_dry_run_writes_nothing(self) -> None:
+        code, out = self.run_duo()
+        self.assertEqual((code, self.store.writes()), (0, []))
+        self.assertIn("2 to upload", out)
+
+    def test_places_in_the_duo_group_and_leaves_other_devices(self) -> None:
+        code, out = self.run_duo("--apply", "--replace")
+        self.assertEqual(code, 0, out)
+        placed = [body["data"]["attributes"] for method, path, _, body, _ in self.store.calls
+                  if (method, path) == ("POST", "/v1/appAssetLibraryPlacements")]
+        self.assertEqual(placed, [{"placementType": "APP_SCREENSHOT",
+                                   "placementGroup": "IPHONE_DUO_PROFILE"}] * 2)
+        self.assertFalse([w for w in self.store.writes() if w[0] == "DELETE"])
+
+    def test_refused_image_leaves_the_current_ones(self) -> None:
+        self.store.routes[self.PLACED] = [
+            row("appAssetLibraryPlacements", "old", placementType="APP_SCREENSHOT",
+                placementGroup="IPHONE_DUO_PROFILE")]
+        self.store.routes["/v1/appAssetLibraryImages/new"] = row(
+            "appAssetLibraryImages", "new", state="FAILED")
+        self.assertEqual(self.run_duo("--apply", "--replace")[0], 1)
+        self.assertNotIn(("DELETE", "/v1/appAssetLibraryPlacements/old"), self.store.writes())
+
+
 class CreativeAssetTests(ApiTestCase):
     PLACED = "/v1/appStoreVersionLocalizations/en/placements"
 

@@ -24,13 +24,12 @@ from __future__ import annotations
 
 import argparse
 import sys
-import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import asset_library  # noqa: E402
 from asc_client import (ASC, APP_PLATFORMS, LOCALES, PLATFORMS,  # noqa: E402
-                        add_config_argument, alpha_problem, dimensions, md5, project_path,
-                        upload)
+                        add_config_argument, alpha_problem, dimensions, project_path)
 
 HEADER, SEARCH = "PRODUCT_PAGE_HEADER_ASSET", "APP_STORE_SEARCH_RESULTS_ASSET"
 PLACEMENTS = {HEADER: "header", SEARCH: "search"}
@@ -42,8 +41,6 @@ SPECS = {
     "header": ((3840, 1646), (3840, 1646), (".png",), (1097, 493, 1646, 661)),
     "search": ((1920, 1280), (3840, 2560), (".png", ".jpg", ".jpeg"), (836, 765, 2168, 1030)),
 }
-UNSETTLED = ("AWAITING_UPLOAD", "UPLOAD_COMPLETE")
-UNUSABLE = (*UNSETTLED, "FAILED", "REJECTED", "ARCHIVED")
 
 
 def find(folder: Path, kind: str) -> Path | None:
@@ -91,39 +88,6 @@ def draw_guides(files: dict, root: Path, out: Path) -> None:
         target.parent.mkdir(parents=True, exist_ok=True)
         guide.save(target)
         print(f"  guide    {target}")
-
-
-def put(api: ASC, library: str, path: Path, kind: str) -> str:
-    """The library image for this exact file, uploading it if it is not there yet."""
-    reference = f"{kind} {md5(path)[:12]}"
-    for image in api.paged(f"/v1/appAssetLibraries/{library}/images",
-                           **{"filter[referenceName]": reference}):
-        attributes = image["attributes"]
-        if attributes.get("referenceName") == reference and attributes.get("state") not in UNUSABLE:
-            print(f"  library  {path.name}  already uploaded")
-            return image["id"]
-    image = api.post("/v1/appAssetLibraryImages", {"data": {
-        "type": "appAssetLibraryImages",
-        "attributes": {"fileName": path.name, "fileSize": path.stat().st_size,
-                       "category": "CREATIVE_ASSETS", "referenceName": reference},
-        "relationships": {"assetLibrary": {"data": {"type": "appAssetLibraries", "id": library}}},
-    }})["data"]
-    upload(image["attributes"].get("uploadOperations") or [], path)
-    api.patch(f"/v1/appAssetLibraryImages/{image['id']}", {"data": {
-        "type": "appAssetLibraryImages", "id": image["id"], "attributes": {"uploaded": True}}})
-    state = None
-    for _ in range(30):
-        attributes = api.get(f"/v1/appAssetLibraryImages/{image['id']}")["data"]["attributes"]
-        state = attributes.get("state")
-        if state in ("FAILED", "REJECTED"):
-            why = "; ".join(d.get("description") or d.get("code") or "?"
-                            for d in attributes.get("stateDetails") or [])
-            sys.exit(f"{path.name} was refused: {why or state}")
-        if state and state not in UNSETTLED:
-            print(f"  uploaded {path.name}  {state}")
-            return image["id"]
-        time.sleep(2)
-    sys.exit(f"{path.name} is still processing ({state}); run this again in a few minutes")
 
 
 def main() -> None:
@@ -187,9 +151,7 @@ def main() -> None:
             print(f"[{locale} {PLACEMENTS[placement]}] no {locale} localization on this version — "
                   "add the locale first\n")
             continue
-        placed = [p for p in api.paged(f"/v1/appStoreVersionLocalizations/{loc['id']}/placements",
-                                       **{"filter[placementType]": placement})
-                  if p["attributes"].get("placementType") == placement]
+        placed = asset_library.placements(api, loc["id"], placement)
         print(f"[{locale} {PLACEMENTS[placement]}] {len(placed)} placed")
         if placed and not args.replace:
             print("  nothing to do — pass --replace to swap it\n")
@@ -198,20 +160,12 @@ def main() -> None:
         if not args.apply:
             print(f"  {'REPLACE' if placed else 'PLACE  '}  {path.relative_to(root)}\n")
             continue
-        library = library or api.get(f"/v1/apps/{app}/assetLibrary")["data"]["id"]
+        library = library or asset_library.library_id(api, app)
         # Upload first, so a refused image leaves the current one in place.
         if path not in images:
-            images[path] = put(api, library, path, kind)
-        for old in placed:
-            api.delete(f"/v1/appAssetLibraryPlacements/{old['id']}")
-        api.post("/v1/appAssetLibraryPlacements", {"data": {
-            "type": "appAssetLibraryPlacements",
-            "attributes": {"placementType": placement},
-            "relationships": {
-                "image": {"data": {"type": "appAssetLibraryImages", "id": images[path]}},
-                "appStoreVersionLocalization": {
-                    "data": {"type": "appStoreVersionLocalizations", "id": loc["id"]}}},
-        }})
+            images[path] = asset_library.put(api, library, path, kind, "CREATIVE_ASSETS")
+        asset_library.unplace(api, placed)
+        asset_library.place(api, loc["id"], images[path], placement)
         print("  placed\n")
 
     print(f"done: {total} placed" if args.apply

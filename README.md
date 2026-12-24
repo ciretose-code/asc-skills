@@ -47,6 +47,7 @@ Every command documents its flags via `--help`
 | `listing.py` | Push/pull listing copy, per locale and platform |
 | `app_screenshots.py` | Upload screenshot sets for every device family and locale |
 | `creative_assets.py` | Check, outline safe areas, upload and place header / search results images |
+| `asset_library.py` | Shared by the two scripts above: Asset Library upload and placement |
 | `images.py` | `check` / `flatten` / `fit` images to App Store canvases |
 | `capture_simctl.sh` | Capture a shot list on a simulator via launch arguments |
 | `compose_captions.py` | Caption raw captures inside the canvas |
@@ -68,6 +69,7 @@ per-project scripts they replaced.
 Write paths of `listing.py` (PATCH), `app_screenshots.py`, the IAP/subscription
 scripts and the achievements sync are proven by the per-project scripts they
 came from. `creative_assets.py --apply` placed
-a first image on a live draft version on 2026-12-24.
-**Not yet exercised live:** `creative_assets.py --replace`, `version.py` (all writes), `listing.py`
+a first image on a live draft version on 2026-12-24, and `app_screenshots.py --apply` a first
+iPhone Duo set.
+**Not yet exercised live:** `--replace` for creative assets and iPhone Duo, `version.py` (all writes), `listing.py`
 creating a new locale, and screenshot uploads for Watch / TV / Vision.
