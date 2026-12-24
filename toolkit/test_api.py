@@ -35,6 +35,7 @@ with mock.patch.dict(os.environ, {"ASC_CONFIG": str(PROJECT / "asc.json")}), \
         mock.patch.object(sys, "argv", ["test"]):
     import asc_client
     import app_screenshots
+    import creative_assets
     import iap_review_screenshots
     import status
     import subscription_review_screenshots
@@ -325,6 +326,97 @@ class SubmitTests(ApiTestCase):
         self.assertEqual(code, 0, out)
         self.assertIn("content rights", out)
         self.assertEqual(self.store.writes(), [])
+
+
+class CreativeAssetTests(ApiTestCase):
+    PLACED = "/v1/appStoreVersionLocalizations/en/placements"
+
+    def setUp(self) -> None:
+        super().setUp()
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name).resolve()
+        self.store.routes |= {
+            self.PLACED: [],
+            "/v1/apps/app/assetLibrary": row("appAssetLibraries", "lib"),
+            "/v1/appAssetLibraries/lib/images": [],
+            "/v1/appAssetLibraryImages/new": row("appAssetLibraryImages", "new", state="COMPLETE"),
+        }
+
+    def image(self, name: str, size=(5244, 2950), mode="RGB") -> None:
+        from PIL import Image
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        Image.new(mode, size).save(path)
+
+    def run_assets(self, *argv: str) -> tuple:
+        return self.run_main(creative_assets, "--dir", str(self.root), "--locale", "en-US", *argv)
+
+    def placed_types(self) -> list:
+        return [body["data"]["attributes"]["placementType"] for method, path, _, body, _
+                in self.store.calls if (method, path) == ("POST", "/v1/appAssetLibraryPlacements")]
+
+    def test_dry_run_writes_nothing(self) -> None:
+        self.image("universal.png")
+        code, out = self.run_assets()
+        self.assertEqual((code, self.store.writes()), (0, []))
+        self.assertIn("2 to place", out)
+
+    def test_universal_uploads_once_and_fills_both_places(self) -> None:
+        self.image("universal.png")
+        code, out = self.run_assets("--apply")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.placed_types(), [creative_assets.HEADER, creative_assets.SEARCH])
+        self.assertEqual(self.store.writes().count(("POST", "/v1/appAssetLibraryImages")), 1)
+
+    def test_specific_and_localized_files_win(self) -> None:
+        self.image("universal.png")
+        self.image("search.jpg", (1920, 1280))
+        self.image("de-DE/universal.png")
+        found = creative_assets.file_for
+        self.assertEqual(found(self.root, creative_assets.SEARCH, "en-US")[1], "search")
+        self.assertEqual(found(self.root, creative_assets.HEADER, "en-US")[1], "universal")
+        self.assertEqual(found(self.root, creative_assets.SEARCH, "de-DE")[0].parent.name, "de-DE")
+
+    def test_wrong_size_and_alpha_stop_before_any_request(self) -> None:
+        for name, size, mode in (("universal.png", (5244, 2949), "RGB"),
+                                 ("search.png", (1920, 1920), "RGB"),
+                                 ("header.png", (3840, 1646), "RGBA")):
+            with self.subTest(name):
+                self.image(name, size, mode)
+                self.assertEqual(self.run_assets("--apply")[0], 1)
+                (self.root / name).unlink()
+        self.assertEqual(self.store.calls, [])
+
+    def test_existing_placement_needs_replace(self) -> None:
+        self.image("header.png", (3840, 1646))
+        self.store.routes[self.PLACED] = [
+            row("appAssetLibraryPlacements", "old", placementType=creative_assets.HEADER)]
+        self.run_assets("--apply")
+        self.assertEqual(self.store.writes(), [])
+        code, out = self.run_assets("--apply", "--replace")
+        self.assertEqual(code, 0, out)
+        self.assertIn(("DELETE", "/v1/appAssetLibraryPlacements/old"), self.store.writes())
+        self.assertEqual(self.placed_types(), [creative_assets.HEADER])
+
+    def test_refused_image_leaves_the_current_one(self) -> None:
+        self.image("header.png", (3840, 1646))
+        self.store.routes[self.PLACED] = [
+            row("appAssetLibraryPlacements", "old", placementType=creative_assets.HEADER)]
+        self.store.routes["/v1/appAssetLibraryImages/new"] = row(
+            "appAssetLibraryImages", "new", state="FAILED", stateDetails=[{"description": "bad art"}])
+        code, out = self.run_assets("--apply", "--replace")
+        self.assertEqual(code, 1)
+        self.assertIn("bad art", out)
+        self.assertNotIn("DELETE", [method for method, _ in self.store.writes()])
+
+    def test_same_file_is_not_uploaded_twice(self) -> None:
+        self.image("header.png", (3840, 1646))
+        reference = f"header {asc_client.md5(self.root / 'header.png')[:12]}"
+        self.store.routes["/v1/appAssetLibraries/lib/images"] = [
+            row("appAssetLibraryImages", "have", referenceName=reference, state="COMPLETE")]
+        self.run_assets("--apply")
+        self.assertEqual(self.store.writes(), [("POST", "/v1/appAssetLibraryPlacements")])
 
 
 if __name__ == "__main__":

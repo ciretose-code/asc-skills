@@ -72,6 +72,11 @@ is the safe size. Mac: 16:10 — a wrong ratio fails *after* upload as
 `subscription_review_screenshots.py` (dry run, then `--apply`; `--replace` clears a
 stuck `AWAITING_UPLOAD`).
 
+## Header and search results art
+
+The large image at the top of the product page and the one in search results are not
+screenshots: use asc:creative-assets.
+
 ## Common mistakes
 
 | Symptom | Cause |

@@ -38,6 +38,18 @@ Three steps: **reserve** (POST fileName + fileSize → `uploadOperations`),
   create with `POST /v1/appScreenshotSets` (`screenshotDisplayType`) before
   reserving into it.
 
+## Asset Library (header and search results images)
+
+From the API description and live reads; writes not yet exercised live.
+
+- `GET /v1/apps/{id}/assetLibrary` → `POST /v1/appAssetLibraryImages` (`category`:
+  `CREATIVE_ASSETS`). Same reserve / upload / commit, but the commit takes **no checksum**, and the
+  result is `state` on the image, not `assetDeliveryState`.
+- `POST /v1/appAssetLibraryPlacements` ties an image to an `appStoreVersionLocalization` with
+  `placementType` `PRODUCT_PAGE_HEADER_ASSET` or `APP_STORE_SEARCH_RESULTS_ASSET`, one each.
+  Read them back at `/v1/appStoreVersionLocalizations/{id}/placements`.
+- `GET /v1/appAssetLibraryRefData` lists every accepted size and format: check it when Apple adds one.
+
 ## In-app purchases
 
 - `POST /v2/inAppPurchases` — `name` is the *reference* name.

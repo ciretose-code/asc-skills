@@ -1,7 +1,7 @@
 {
   "name": "asc",
-  "version": "1.1.0",
-  "description": "App Store Connect publishing skills: screenshots, listing copy (What's New, description, keywords), releases, in-app purchases, App Previews and Game Center — backed by one dry-run-by-default API toolkit.",
+  "version": "1.2.0",
+  "description": "App Store Connect publishing skills: screenshots, header and search results art, listing copy (What's New, description, keywords), releases, in-app purchases, App Previews and Game Center — backed by one dry-run-by-default API toolkit.",
   "author": { "name": "ciretose" },
   "license": "MIT",
   "keywords": ["app-store-connect", "ios", "macos", "screenshots", "release", "storekit"]
