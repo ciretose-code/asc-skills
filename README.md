@@ -28,6 +28,7 @@ In each project, run `/asc:setup`.
 |---|---|
 | `/asc:setup` | Credentials, `asc.json`, migrating an app's old `Scripts/asc/` copy |
 | `/asc:screenshots` | Plan, capture (4 methods), caption, validate, upload; IAP review shots |
+| `/asc:creative-assets` | Product page header and search results art: design rules, safe areas, upload |
 | `/asc:listing` | What's New, description, keywords, promo text, subtitle, URLs, locales |
 | `/asc:release` | Create version, attach build, export compliance, review details, readiness, submit |
 | `/asc:in-app-purchases` | IAPs and subscriptions from the `.storekit` file |
@@ -48,6 +49,8 @@ Every command documents its flags via `--help`
 | `version.py` | Create version, attach build, export compliance, review details, release type, submit |
 | `listing.py` | Push/pull listing copy, per locale and platform |
 | `app_screenshots.py` | Upload screenshot sets for every device family and locale |
+| `creative_assets.py` | Check, outline safe areas, upload and place header / search results images |
+| `asset_library.py` | Shared by the two scripts above: Asset Library upload and placement |
 | `images.py` | `check` / `flatten` / `fit` images to App Store canvases |
 | `capture_simctl.sh` | Capture a shot list on a simulator via launch arguments |
 | `compose_captions.py` | Caption raw captures inside the canvas |
@@ -68,5 +71,8 @@ iOS+Mac, iPhone+iPad+Watch, Game Center) on 2026-11-10, matching the
 per-project scripts they replaced.
 Write paths of `listing.py` (PATCH), `app_screenshots.py`, the IAP/subscription
 scripts and the achievements sync are proven by the per-project scripts they
-came from. **Not yet exercised live:** `version.py` (all writes), `listing.py`
+came from. `creative_assets.py --apply` placed
+a first image on a live draft version on 2026-12-24, and `app_screenshots.py --apply` a first
+iPhone Duo set.
+**Not yet exercised live:** `--replace` for creative assets and iPhone Duo, `version.py` (all writes), `listing.py`
 creating a new locale, and screenshot uploads for Watch / TV / Vision.

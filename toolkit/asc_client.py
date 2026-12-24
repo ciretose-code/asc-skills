@@ -56,6 +56,7 @@ EDITABLE = ("PREPARE_FOR_SUBMISSION", "DEVELOPER_REJECTED", "REJECTED",
 DEFAULT_PATHS = {
     "listing": "marketing/listing",                 # <locale>.txt [+ <locale>.<PLATFORM>.txt]
     "screenshots": "marketing/screenshots/upload",  # [<locale>/]<family>/NN-name.png
+    "creative": "marketing/creative",                # [<locale>/]universal|header|search.png
     "iapReview": "marketing/iap-review",            # <product suffix>.png / .txt
     "review": "marketing/review",                   # contact.txt, notes.txt for App Review
     "achievements": "marketing/game-center/achievements.json",

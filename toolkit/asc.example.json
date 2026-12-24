@@ -23,6 +23,7 @@
   "paths": {
     "listing": "marketing/listing",
     "screenshots": "marketing/screenshots/upload",
+    "creative": "marketing/creative",
     "iapReview": "marketing/iap-review",
     "review": "marketing/review",
     "achievements": "marketing/game-center/achievements.json",

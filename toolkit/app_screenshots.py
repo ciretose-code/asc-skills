@@ -43,6 +43,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import asset_library  # noqa: E402
 from asc_client import (ASC, APP_PLATFORMS, CONFIG, LOCALES, PLATFORMS,  # noqa: E402
                         add_config_argument, alpha_problem, delivery_failed, delivery_state,
                         dimensions, ensure_config, md5, project_path, upload)
@@ -55,6 +56,8 @@ FAMILIES = {
                  '6.5" — accepted in place of 6.9" when 6.9" is not provided'),
     "iphone61": ("APP_IPHONE_61", "IOS", [(1206, 2622), (1179, 2556)], '6.3"/6.1" — optional'),
     "iphone55": ("APP_IPHONE_55", "IOS", [(1242, 2208)], '5.5" — only for apps supporting old devices'),
+    "iphoneduo": ("IPHONE_DUO_PROFILE", "IOS", [(1398, 2034), (2007, 2853)],
+                 "iPhone Duo, outer or inner display — required from April 2027 for apps on the iOS 27.1 SDK"),
     "ipad13":   ("APP_IPAD_PRO_3GEN_129", "IOS", [(2064, 2752), (2048, 2732)],
                  '13" — REQUIRED if the app runs on iPad; 12.9" (2048x2732) alone does not satisfy it'),
     "ipad11":   ("APP_IPAD_PRO_3GEN_11", "IOS", [(1668, 2420), (1668, 2388), (1640, 2360), (1488, 2266)],
@@ -66,6 +69,8 @@ FAMILIES = {
     "tv":       ("APP_APPLE_TV", "TV_OS", [(3840, 2160), (1920, 1080)], "Apple TV — landscape"),
     "vision":   ("APP_APPLE_VISION_PRO", "VISION_OS", [(3840, 2160)], "Apple Vision Pro"),
 }
+# No screenshot set exists for these: they are placed from the Asset Library, in this group.
+LIBRARY_FAMILIES = {"iphoneduo"}
 PLATFORM_FAMILIES = {p: tuple(n for n, f in FAMILIES.items() if f[1] == p) for p in PLATFORMS}
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg"}
 
@@ -202,7 +207,11 @@ def main() -> None:
             print(f"[{locale} {family}] no {locale} localization on this version — "
                   "add the locale in App Store Connect (or push its listing) first\n")
             continue
-        set_id, existing = screenshot_set(api, loc["id"], display_type, create=False)
+        in_library = family in LIBRARY_FAMILIES
+        if in_library:
+            existing = asset_library.placements(api, loc["id"], "APP_SCREENSHOT", display_type)
+        else:
+            _, existing = screenshot_set(api, loc["id"], display_type, create=False)
         print(f"[{locale} {family}] {display_type} from {source}: "
               f"{len(existing)} already uploaded")
         if existing and not args.replace:
@@ -218,6 +227,17 @@ def main() -> None:
         print()
         if not args.apply:
             total += len(files)
+            continue
+        if in_library:
+            # Upload everything first, so a refused image leaves the current ones in place.
+            library = asset_library.library_id(api, app)
+            images = [asset_library.put(api, library, path, family, "APP_SCREENSHOTS_AND_PREVIEWS")
+                      for path in files]
+            asset_library.unplace(api, existing)
+            for image in images:
+                asset_library.place(api, loc["id"], image, "APP_SCREENSHOT", display_type)
+                total += 1
+            print(f"  placed   {len(images)}\n")
             continue
         for s in existing:
             api.delete(f"/v1/appScreenshots/{s['id']}")
