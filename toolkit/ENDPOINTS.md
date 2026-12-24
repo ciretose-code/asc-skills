@@ -40,7 +40,8 @@ Three steps: **reserve** (POST fileName + fileSize → `uploadOperations`),
 
 ## Asset Library (header and search results images)
 
-From the API description and live reads; writes not yet exercised live.
+Uploading and placing a universal image is proven live; replacing one is not. A good placement on a
+draft version reads back as `ACTIVE`, a state the API description does not list.
 
 - `GET /v1/apps/{id}/assetLibrary` → `POST /v1/appAssetLibraryImages` (`category`:
   `CREATIVE_ASSETS`). Same reserve / upload / commit, but the commit takes **no checksum**, and the

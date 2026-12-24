@@ -67,5 +67,7 @@ iOS+Mac, iPhone+iPad+Watch, Game Center) on 2026-11-10, matching the
 per-project scripts they replaced.
 Write paths of `listing.py` (PATCH), `app_screenshots.py`, the IAP/subscription
 scripts and the achievements sync are proven by the per-project scripts they
-came from. **Not yet exercised live:** `creative_assets.py --apply`, `version.py` (all writes), `listing.py`
+came from. `creative_assets.py --apply` placed
+a first image on a live draft version on 2026-12-24.
+**Not yet exercised live:** `creative_assets.py --replace`, `version.py` (all writes), `listing.py`
 creating a new locale, and screenshot uploads for Watch / TV / Vision.
