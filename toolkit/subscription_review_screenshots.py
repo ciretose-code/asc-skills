@@ -29,12 +29,11 @@ from __future__ import annotations
 import argparse
 import sys
 import tempfile
-import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from asc_client import ASC, API, add_config_argument, product_prefix, project_path  # noqa: E402
-from iap_review_screenshots import md5, upload  # noqa: E402  (same asset flow)
+from asc_client import (ASC, add_config_argument, delivery_failed, delivery_state,  # noqa: E402
+                        md5, product_prefix, project_path, upload)
 
 SHOTS_DIR = project_path("iapReview")
 RESOURCE = "subscriptionAppStoreReviewScreenshots"
@@ -88,17 +87,10 @@ def push(api: ASC, sub: dict, path: Path, args) -> int:
     api.patch(f"/v1/{RESOURCE}/{reserved['id']}", {"data": {
         "type": RESOURCE, "id": reserved["id"],
         "attributes": {"uploaded": True, "sourceFileChecksum": md5(flat)}}})
-    state: dict = {}
-    for _ in range(12):
-        data = api.get(f"/v1/{RESOURCE}/{reserved['id']}")["data"]
-        state = data["attributes"].get("assetDeliveryState") or {}
-        if state.get("errors"):
-            sys.exit(f"  FAILED: {state['errors']}")
-        if state.get("state") == "COMPLETE":
-            print("  COMPLETE")
-            return 1
-        time.sleep(2)
-    print(f"  {state.get('state', 'still processing')}")
+    state = delivery_state(api, f"/v1/{RESOURCE}/{reserved['id']}")
+    if delivery_failed(state):
+        sys.exit(f"  {state}")
+    print(f"  {state}")
     return 1
 
 
