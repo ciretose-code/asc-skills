@@ -1,0 +1,8 @@
+# Direct dependencies, with the oldest versions we accept.
+# requirements.txt is compiled from this file; after editing, run in toolkit/:
+#   pip-compile --generate-hashes --strip-extras requirements.in
+pyjwt>=2.15.1
+cryptography>=51.0.1
+requests>=2.34.2
+python-dotenv>=1.2.4
+pillow>=13.0.0

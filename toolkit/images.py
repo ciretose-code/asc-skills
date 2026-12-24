@@ -29,7 +29,8 @@ from pathlib import Path
 try:
     from PIL import Image
 except ImportError:
-    sys.exit("needs Pillow:  python3 -m pip install pillow")
+    sys.exit("needs Pillow:  python3 -m pip install -r "
+             f"{Path(__file__).resolve().parent / 'requirements.txt'}")
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from app_screenshots import FAMILIES, IMAGE_SUFFIXES  # noqa: E402
