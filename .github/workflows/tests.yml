@@ -1,3 +1,4 @@
+# The toolkit is used on Macs, so tests-macos.yml runs the same tests there.
 name: Tests
 
 on:
@@ -14,20 +15,13 @@ concurrency:
 
 jobs:
   test:
-    name: Python ${{ matrix.python-version }} (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    # macOS runners can queue until GitHub cancels the job, so that one is advisory.
-    continue-on-error: ${{ matrix.os == 'macos-latest' }}
+    name: Python ${{ matrix.python-version }} (ubuntu-latest)
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest]
         python-version: ["3.12", "3.13", "3.14"]
-        include:
-          # The toolkit is used on Macs, so check one there too.
-          - os: macos-latest
-            python-version: "3.14"
     steps:
       - uses: actions/checkout@v7
         with:
