@@ -1,5 +1,8 @@
 # asc-skills
 
+[![Tests](https://github.com/ciretose-code/asc-skills/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/ciretose-code/asc-skills/actions/workflows/tests.yml)
+[![License](https://img.shields.io/github/license/ciretose-code/asc-skills)](LICENSE)
+
 Claude Code skills for publishing iOS / macOS apps through App Store Connect,
 backed by **one** shared Python toolkit for the App Store Connect API.
 
