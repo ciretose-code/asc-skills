@@ -38,6 +38,12 @@ TOOLKIT = Path(__file__).resolve().parent
 API = "https://api.appstoreconnect.apple.com"
 PLATFORMS = ("IOS", "MAC_OS", "TV_OS", "VISION_OS")
 
+# Seconds, (connect, read). Without these a dropped connection hangs forever.
+TIMEOUT = (10, 60)
+UPLOAD_TIMEOUT = (10, 300)
+# Tokens last 20 minutes and a long upload outlives one, so renew early.
+TOKEN_REFRESH_AFTER = 15 * 60
+
 # The states in which a version (or app info) can still be edited. An app with a
 # live release has more than one of each — the one on sale and the one being
 # prepared — and the API returns them in no guaranteed order, so taking `[0]`
@@ -273,7 +279,21 @@ class ASC:
     def __init__(self) -> None:
         ensure_config()
         self.session = requests.Session()
+        self._authorize()
+
+    def _authorize(self) -> None:
+        self._token_time = time.time()
         self.session.headers["Authorization"] = f"Bearer {token()}"
+
+    def request(self, method: str, url: str, **kwargs):
+        """The raw response, whatever its status. `url` is a path or a full URL."""
+        if time.time() - self._token_time >= TOKEN_REFRESH_AFTER:
+            self._authorize()
+        full = f"{API}{url}" if url.startswith("/") else url
+        try:
+            return self.session.request(method, full, timeout=TIMEOUT, **kwargs)
+        except requests.RequestException as exc:
+            sys.exit(f"\n{method} {url} failed: {exc}")
 
     def _check(self, response, context: str):
         if response.status_code >= 400:
@@ -287,24 +307,24 @@ class ASC:
         return response.json() if response.content else {}
 
     def get(self, path: str, **params):
-        return self._check(self.session.get(f"{API}{path}", params=params), f"GET {path}")
+        return self._check(self.request("GET", path, params=params), f"GET {path}")
 
     def get_soft(self, path: str, **params):
         """GET that returns None instead of exiting on a 4xx — for relationships
         that legitimately may not exist yet."""
-        response = self.session.get(f"{API}{path}", params=params)
+        response = self.request("GET", path, params=params)
         if 400 <= response.status_code < 500:
             return None
         return self._check(response, f"GET {path}")
 
     def post(self, path: str, body: dict):
-        return self._check(self.session.post(f"{API}{path}", json=body), f"POST {path}")
+        return self._check(self.request("POST", path, json=body), f"POST {path}")
 
     def patch(self, path: str, body: dict):
-        return self._check(self.session.patch(f"{API}{path}", json=body), f"PATCH {path}")
+        return self._check(self.request("PATCH", path, json=body), f"PATCH {path}")
 
     def delete(self, path: str):
-        return self._check(self.session.delete(f"{API}{path}"), f"DELETE {path}")
+        return self._check(self.request("DELETE", path), f"DELETE {path}")
 
     def paged(self, path: str, **params):
         """Follow `links.next`. Price points in particular run to many pages.
@@ -313,7 +333,7 @@ class ASC:
         params.setdefault("limit", 200)
         url, out = f"{API}{path}", []
         while url:
-            payload = self._check(self.session.get(url, params=params), f"GET {url}")
+            payload = self._check(self.request("GET", url, params=params), f"GET {url}")
             out.extend(payload.get("data", []))
             url, params = payload.get("links", {}).get("next"), {}
         return out
@@ -390,16 +410,24 @@ def upload(operations: list, path: Path) -> None:
     for op in operations:
         headers = {h["name"]: h["value"] for h in (op.get("requestHeaders") or [])}
         offset, length = op.get("offset", 0), op.get("length", len(blob))
-        response = requests.request(op.get("method", "PUT"), op["url"],
-                                    headers=headers, data=blob[offset:offset + length])
+        try:
+            response = requests.request(op.get("method", "PUT"), op["url"], headers=headers,
+                                        data=blob[offset:offset + length], timeout=UPLOAD_TIMEOUT)
+        except requests.RequestException as exc:
+            sys.exit(f"upload of {path.name} failed: {exc}")
         if response.status_code >= 400:
             sys.exit(f"upload of {path.name} failed [{response.status_code}] "
                      f"{response.text[:200]}")
 
 
 def delivery_state(api: ASC, resource_path: str, tries: int = 12) -> str:
-    """Poll an asset's `assetDeliveryState` until it settles."""
-    for attempt in range(tries):
+    """Poll an asset's `assetDeliveryState` until it settles.
+
+    UPLOAD_COMPLETE is not settled: Apple inspects the image after that, and a bad
+    aspect ratio only shows up then. Check the result with `delivery_failed`.
+    """
+    name = None
+    for _ in range(tries):
         data = api.get(resource_path)["data"]
         state = data["attributes"].get("assetDeliveryState") or {}
         name, errors = state.get("state"), state.get("errors")
@@ -407,10 +435,12 @@ def delivery_state(api: ASC, resource_path: str, tries: int = 12) -> str:
             return f"FAILED: {errors}"
         if name and name not in ("UPLOAD_COMPLETE", "PROCESSING"):
             return name
-        if name == "UPLOAD_COMPLETE" and attempt >= 2:
-            return name
         time.sleep(2)
-    return "still processing"
+    return f"still processing ({name})" if name else "still processing"
+
+
+def delivery_failed(state: str) -> bool:
+    return state.startswith("FAILED")
 
 
 def alpha_problem(path: Path) -> str | None:

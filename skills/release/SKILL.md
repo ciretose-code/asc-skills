@@ -36,14 +36,19 @@ asc:setup. Flags for either: `python3 $T/<script>.py --help`.
 9. **Gate:** `python3 $T/status.py` must print `zero blockers` (exit 0).
 10. **Submit — only on the user's explicit go-ahead in this conversation.**
     Show the status output, ask, then `python3 $T/version.py --submit --apply`.
-    Submission emails the team and enters Apple's queue.
+    Submission emails the team and enters Apple's queue. It re-runs the status
+    checks and refuses on any blocker; use `--ignore-blockers` only if the user
+    agrees that a named blocker is wrong.
 
 ## What status.py checks
 
-Project version = ASC version · processed (VALID) build attached · name, privacy
-URL, description, keywords, support URL · What's New (updates only) · required
-screenshot sets per asc.json `devices` · primary category · age rating · content
-rights · reviewer contact. Subtitle, promo text, review notes are advisory.
+Project version = ASC version · processed (VALID) build attached · export
+compliance answered · for every locale on the version: name, privacy URL,
+description, keywords, support URL, What's New (updates only) · required
+screenshot sets per asc.json `devices`, none failed processing · primary
+category · age rating · content rights · reviewer contact. Subtitle, promo text
+and review notes are advisory; so are name, privacy URL and a missing screenshot
+set outside the primary locale.
 
 ## Web-UI-only items (no script — walk the user through)
 

@@ -25,15 +25,12 @@ from the simulator — either way, flatten the alpha channel.
 from __future__ import annotations
 
 import argparse
-import hashlib
 import sys
-import time
 from pathlib import Path
 
-import requests
-
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from asc_client import ASC, API, add_config_argument, product_prefix, project_path  # noqa: E402  (shared auth)
+from asc_client import (ASC, add_config_argument, delivery_failed, delivery_state,  # noqa: E402
+                        md5, product_prefix, project_path, upload)
 
 SHOTS_DIR = project_path("iapReview")
 PRODUCT_PREFIX = product_prefix()
@@ -76,14 +73,6 @@ def dimensions(path: Path) -> str:
         return f"{im.size[0]}x{im.size[1]} {im.mode}"
 
 
-def md5(path: Path) -> str:
-    digest = hashlib.md5()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1 << 20), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
 def reserve(api: ASC, iap_id: str, path: Path) -> dict:
     """Step 1. The relationship member is `inAppPurchaseV2`, matching the
     localization endpoint; the older `inAppPurchase` is tried as a fallback."""
@@ -96,35 +85,14 @@ def reserve(api: ASC, iap_id: str, path: Path) -> dict:
             },
         }
     }
-    url = f"{API}/v1/inAppPurchaseAppStoreReviewScreenshots"
-    response = api.session.post(url, json=body)
+    url = "/v1/inAppPurchaseAppStoreReviewScreenshots"
+    response = api.request("POST", url, json=body)
     if response.status_code >= 400 and "inAppPurchase" in response.text:
         body["data"]["relationships"] = {
             "inAppPurchase": {"data": {"type": "inAppPurchases", "id": iap_id}}
         }
-        response = api.session.post(url, json=body)
+        response = api.request("POST", url, json=body)
     return api._check(response, f"reserve {path.name}")["data"]
-
-
-def upload(operations: list[dict], path: Path) -> None:
-    """Step 2. Apple may split the file; honour each operation's offset/length.
-
-    Deliberately *not* the authenticated session. These URLs are pre-signed
-    Apple object storage, and sending our `Authorization: Bearer <JWT>` alongside
-    the signature gets a bare `400 Invalid request` — which reads like a bad file
-    rather than a bad header. Send only the headers Apple handed back.
-    """
-    blob = path.read_bytes()
-    if not operations:
-        sys.exit(f"no uploadOperations returned for {path.name}")
-    for op in operations:
-        headers = {h["name"]: h["value"] for h in (op.get("requestHeaders") or [])}
-        offset, length = op.get("offset", 0), op.get("length", len(blob))
-        response = requests.request(op.get("method", "PUT"), op["url"],
-                                    headers=headers, data=blob[offset:offset + length])
-        if response.status_code >= 400:
-            sys.exit(f"upload of {path.name} failed [{response.status_code}] "
-                     f"{response.text[:200]}")
 
 
 def commit(api: ASC, asset_id: str, path: Path) -> dict:
@@ -136,27 +104,6 @@ def commit(api: ASC, asset_id: str, path: Path) -> dict:
             "attributes": {"uploaded": True, "sourceFileChecksum": md5(path)},
         }
     })["data"]
-
-
-def delivery_state(api: ASC, asset_id: str, tries: int = 12) -> str:
-    """Apple processes asynchronously; COMPLETE means it actually took the file.
-
-    A reservation that is created but never reaches COMPLETE leaves the product
-    holding an AWAITING_UPLOAD screenshot, which this script then reports as
-    "already has one" — clear it with --replace.
-    """
-    for attempt in range(tries):
-        data = api.get(f"/v1/inAppPurchaseAppStoreReviewScreenshots/{asset_id}")["data"]
-        state = (data["attributes"].get("assetDeliveryState") or {})
-        name, errors = state.get("state"), state.get("errors")
-        if errors:
-            return f"FAILED: {errors}"
-        if name and name not in ("UPLOAD_COMPLETE", "PROCESSING"):
-            return name
-        if name == "UPLOAD_COMPLETE" and attempt >= 2:
-            return name
-        time.sleep(2)
-    return "still processing"
 
 
 def main() -> None:
@@ -218,15 +165,26 @@ def main() -> None:
         print("\nnothing to do")
         return
 
+    failed = []
     for path, product_id, iap_id, existing in plan:
         if existing:
             api.delete(f"/v1/inAppPurchaseAppStoreReviewScreenshots/{existing['id']}")
         asset = reserve(api, iap_id, path)
         upload(asset["attributes"].get("uploadOperations") or [], path)
         commit(api, asset["id"], path)
-        print(f"  uploaded {product_id}  {delivery_state(api, asset['id'])}")
+        # A rejected image stays on the product, so the next run says it "already
+        # has one" — hence the --replace hint below.
+        state = delivery_state(api, f"/v1/inAppPurchaseAppStoreReviewScreenshots/{asset['id']}")
+        if delivery_failed(state):
+            print(f"  !!       {product_id}  {state}")
+            failed.append(product_id)
+        else:
+            print(f"  uploaded {product_id}  {state}")
 
-    print(f"\ndone: {len(plan)} uploaded")
+    print(f"\ndone: {len(plan) - len(failed)} uploaded")
+    if failed:
+        sys.exit(f"{len(failed)} rejected by App Store Connect (fix, then --replace): "
+                 + ", ".join(failed))
 
 
 if __name__ == "__main__":

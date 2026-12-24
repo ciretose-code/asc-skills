@@ -17,7 +17,6 @@ category and age rating, and reviewer contact details.
 from __future__ import annotations
 
 import argparse
-import re
 import sys
 from pathlib import Path
 
@@ -41,6 +40,10 @@ REQUIRED_SETS = {
     "TV_OS": [("tv", ("tv",))],
     "VISION_OS": [("vision", ("vision",))],
 }
+RELEASED = ("READY_FOR_SALE", "REPLACED_WITH_NEW_VERSION", "REMOVED_FROM_SALE",
+            "DEVELOPER_REMOVED_FROM_SALE")
+# Rejected by Apple, or reserved and never uploaded. Neither is a usable screenshot.
+BROKEN_ASSET = ("FAILED", "AWAITING_UPLOAD")
 blockers: list[str] = []
 
 
@@ -67,10 +70,70 @@ def main() -> None:
     api = ASC()
     app = api.app_id(args.bundle_id)
     version = api.store_version(app, args.version, args.platform)
-    vid = version["id"]
     vstr = version["attributes"].get("versionString")
     print(f"{args.bundle_id or app}  {args.platform} version {vstr}  "
           f"[{version['attributes'].get('appStoreState')}]\n")
+
+    found = readiness(api, app, version, args.platform)
+    print()
+    if found:
+        print(f"{len(found)} blocker(s): " + ", ".join(found))
+        sys.exit(1)
+    print("zero blockers")
+
+
+def localizations(api: ASC, path: str) -> dict:
+    return {l["attributes"].get("locale"): l for l in api.paged(path)}
+
+
+def check_locale(api: ASC, locale: str, info_loc: dict | None, ver_loc: dict | None,
+                 platform: str, released: bool) -> None:
+    """Copy and screenshots for one locale. App Store Connect falls back to the
+    primary locale for app-level copy and for a missing screenshot set, so those
+    block only there."""
+    primary = locale == LOCALE
+    tag = "" if primary else f"{locale} "
+    ia = (info_loc or {}).get("attributes", {})
+    va = (ver_loc or {}).get("attributes", {})
+
+    print(f"\nstore copy ({locale}):")
+    check(bool(ia.get("name")), f"{tag}name", blocker=primary)
+    check(bool(ia.get("privacyPolicyUrl")), f"{tag}privacy policy URL", blocker=primary)
+    check(bool(va.get("description")), f"{tag}description")
+    check(bool(va.get("keywords")), f"{tag}keywords")
+    check(bool(va.get("supportUrl")), f"{tag}support URL")
+    if released:
+        check(bool(va.get("whatsNew")), f"{tag}what's new", "(required for an update)")
+    else:
+        print("  n/a      what's new  (first release: App Store Connect does not take it)")
+    check(bool(ia.get("subtitle")), f"{tag}subtitle", blocker=False)
+    check(bool(va.get("promotionalText")), f"{tag}promotional text", blocker=False)
+
+    print(f"\nscreenshots ({locale}):")
+    usable, broken = {}, {}
+    if ver_loc:
+        for s in api.paged(f"/v1/appStoreVersionLocalizations/{ver_loc['id']}/appScreenshotSets"):
+            display = s["attributes"].get("screenshotDisplayType")
+            states = [(shot["attributes"].get("assetDeliveryState") or {}).get("state")
+                      for shot in api.paged(f"/v1/appScreenshotSets/{s['id']}/appScreenshots")]
+            bad = sum(state in BROKEN_ASSET for state in states)
+            usable[display] = len(states) - bad
+            if bad:
+                broken[display] = bad
+    for label, families in REQUIRED_SETS[platform]:
+        counts = {f: usable.get(FAMILIES[f][0], 0) for f in families}
+        check(max(counts.values()) > 0, f"{tag}{label} screenshots",
+              "  ".join(f"{f}={n}" for f, n in counts.items()), blocker=primary)
+    for display, count in broken.items():
+        check(False, f"{tag}{display} screenshots failed processing",
+              f"({count}; re-upload with app_screenshots.py --replace)")
+
+
+def readiness(api: ASC, app: str, version: dict, platform: str) -> list[str]:
+    """Print the checklist for `version` and return what blocks submission."""
+    blockers.clear()
+    vid = version["id"]
+    vstr = version["attributes"].get("versionString")
 
     print("version:")
     local = project_version()
@@ -94,42 +157,26 @@ def main() -> None:
     else:
         check(False, "a processed build is attached",
               "— none attached; pick one under the version's Build section")
+    if attached_data:
+        exempt = attached_data["attributes"].get("usesNonExemptEncryption")
+        check(exempt is not None, "export compliance",
+              f"(usesNonExemptEncryption={exempt})" if exempt is not None
+              else "— unanswered on the attached build")
 
-    print("\nstore copy:")
     info = api.editable_app_info(app)
-    info_loc = next((l for l in api.paged(f"/v1/appInfos/{info['id']}/appInfoLocalizations")
-                     if l["attributes"].get("locale") == LOCALE), None)
-    ver_loc = next((l for l in api.paged(f"/v1/appStoreVersions/{vid}/appStoreVersionLocalizations")
-                    if l["attributes"].get("locale") == LOCALE), None)
-    ia = (info_loc or {}).get("attributes", {})
-    va = (ver_loc or {}).get("attributes", {})
-    check(bool(ia.get("name")), "name")
-    check(bool(ia.get("privacyPolicyUrl")), "privacy policy URL")
-    check(bool(va.get("description")), "description")
-    check(bool(va.get("keywords")), "keywords")
-    check(bool(va.get("supportUrl")), "support URL")
-    released = [v for v in api.versions(app, args.platform)
-                if v["id"] != vid and v["attributes"].get("appStoreState")
-                in ("READY_FOR_SALE", "REPLACED_WITH_NEW_VERSION", "REMOVED_FROM_SALE",
-                    "DEVELOPER_REMOVED_FROM_SALE")]
-    if released:
-        check(bool(va.get("whatsNew")), "what's new", "(required for an update)")
-    else:
-        print("  n/a      what's new  (first release: App Store Connect does not take it)")
-    check(bool(ia.get("subtitle")), "subtitle", blocker=False)
-    check(bool(va.get("promotionalText")), "promotional text", blocker=False)
-
-    print("\nscreenshots:")
-    sets = {}
-    if ver_loc:
-        for s in api.paged(f"/v1/appStoreVersionLocalizations/{ver_loc['id']}/appScreenshotSets"):
-            sets[s["attributes"].get("screenshotDisplayType")] = len(
-                api.paged(f"/v1/appScreenshotSets/{s['id']}/appScreenshots"))
-    for label, families in REQUIRED_SETS[args.platform]:
-        counts = {f: sets.get(FAMILIES[f][0], 0) for f in families}
-        best = max(counts.values()) if counts else 0
-        check(best > 0, f"{label} screenshots",
-              "  ".join(f"{f}={n}" for f, n in counts.items()))
+    info_locs = localizations(api, f"/v1/appInfos/{info['id']}/appInfoLocalizations")
+    ver_locs = localizations(api, f"/v1/appStoreVersions/{vid}/appStoreVersionLocalizations")
+    released = any(v["id"] != vid and v["attributes"].get("appStoreState") in RELEASED
+                   for v in api.versions(app, platform))
+    # Every locale on the version is reviewed, whether or not asc.json lists it.
+    for locale in [LOCALE, *sorted(set(ver_locs) - {LOCALE})]:
+        check_locale(api, locale, info_locs.get(locale), ver_locs.get(locale),
+                     platform, released)
+    for locale in LOCALES[1:]:
+        if locale not in ver_locs:
+            print()
+            check(False, f"{locale} localization",
+                  "— in asc.json but not on this version", blocker=False)
 
     print("\napp information:")
     category = api.get_soft(f"/v1/appInfos/{info['id']}/relationships/primaryCategory")
@@ -147,12 +194,7 @@ def main() -> None:
     check(bool(ra.get("contactEmail") and ra.get("contactPhone")),
           "reviewer contact details", "(email and phone)")
     check(bool(ra.get("notes")), "review notes", blocker=False)
-
-    print()
-    if blockers:
-        print(f"{len(blockers)} blocker(s): " + ", ".join(blockers))
-        sys.exit(1)
-    print("zero blockers")
+    return list(blockers)
 
 
 if __name__ == "__main__":

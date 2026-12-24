@@ -44,7 +44,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from asc_client import (ASC, APP_PLATFORMS, CONFIG, LOCALES, PLATFORMS,  # noqa: E402
-                        add_config_argument, alpha_problem, delivery_state,
+                        add_config_argument, alpha_problem, delivery_failed, delivery_state,
                         dimensions, ensure_config, md5, project_path, upload)
 
 # family -> (screenshotDisplayType, platform, known canvases (portrait w x h), note)
@@ -194,7 +194,7 @@ def main() -> None:
     print(f"{args.platform} version {version['attributes'].get('versionString')} "
           f"[{version['attributes'].get('appStoreState')}]\n")
 
-    total = 0
+    total, failed = 0, []
     for (locale, family), (files, source) in plan.items():
         display_type = FAMILIES[family][0]
         loc = api.version_localization(version["id"], locale)
@@ -223,12 +223,20 @@ def main() -> None:
             api.delete(f"/v1/appScreenshots/{s['id']}")
         set_id, _ = screenshot_set(api, loc["id"], display_type, create=True)
         for path in files:
-            print(f"  uploaded {path.name}  {put(api, set_id, path)}")
-            total += 1
+            state = put(api, set_id, path)
+            if delivery_failed(state):
+                print(f"  !!       {path.name}  {state}")
+                failed.append(f"{locale}/{family}/{path.name}")
+            else:
+                print(f"  uploaded {path.name}  {state}")
+                total += 1
         print()
 
     print(f"done: {total} uploaded" if args.apply
           else f"dry run: {total} to upload. Re-run with --apply to write.")
+    if failed:
+        sys.exit(f"{len(failed)} rejected by App Store Connect (fix, then --replace): "
+                 + ", ".join(failed))
 
 
 if __name__ == "__main__":

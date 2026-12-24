@@ -32,7 +32,8 @@ App Review details come from two files:
 
 Submitting is a separate, explicit flag because it is the one irreversible-ish
 step here: it puts the version in Apple's queue and emails the team. The script
-refuses unless a build is attached.
+refuses unless a build is attached and `status.py` finds zero blockers;
+`--ignore-blockers` overrides the second check when a blocker is known to be wrong.
 """
 from __future__ import annotations
 
@@ -89,8 +90,12 @@ def wanted_review() -> dict:
     return attrs
 
 
-def newest_build(api: ASC, app: str, version: str, platform: str) -> dict | None:
-    builds = api.get("/v1/builds", **{
+def find_build(api: ASC, app: str, version: str, platform: str,
+               number: str | None = None) -> dict | None:
+    """The newest usable build, or the one numbered `number`. iOS and Mac builds of
+    one app can share a number, so the platform always has to match."""
+    chosen = {"filter[version]": number} if number else {}
+    builds = api.get("/v1/builds", **chosen, **{
         "filter[app]": app, "filter[preReleaseVersion.version]": version,
         "filter[preReleaseVersion.platform]": platform,
         "filter[processingState]": "VALID", "filter[expired]": "false",
@@ -115,6 +120,8 @@ def main() -> None:
     parser.add_argument("--encryption-exempt", action="store_true",
                         help="set usesNonExemptEncryption=false on the attached build")
     parser.add_argument("--submit", action="store_true", help="submit for App Review")
+    parser.add_argument("--ignore-blockers", action="store_true",
+                        help="with --submit, submit even if status.py reports blockers")
     args = parser.parse_args()
 
     api = ASC()
@@ -155,15 +162,11 @@ def main() -> None:
     # -- build -----------------------------------------------------------------
     attached = (api.get_soft(f"/v1/appStoreVersions/{vid}/build") or {}).get("data")
     if args.attach_build:
-        if args.build:
-            rows = api.get("/v1/builds", **{"filter[app]": app, "filter[version]": args.build,
-                                            "filter[preReleaseVersion.version]": vstr}).get("data", [])
-            build = rows[0] if rows else None
-        else:
-            build = newest_build(api, app, vstr, args.platform)
+        build = find_build(api, app, vstr, args.platform, args.build)
         if build is None:
-            sys.exit(f"no VALID build for {vstr} yet — has Xcode Cloud / the upload finished "
-                     "processing? (`status.py` lists recent builds)")
+            which = f"build {args.build}" if args.build else "build"
+            sys.exit(f"no VALID {args.platform} {which} for {vstr} yet — has "
+                     "Xcode Cloud / the upload finished processing? (`status.py` lists recent builds)")
         if attached and attached["id"] == build["id"]:
             print(f"  ok      build {build['attributes']['version']} attached")
         else:
@@ -227,6 +230,15 @@ def main() -> None:
     if args.submit:
         if not attached:
             sys.exit("refusing to submit: no build attached")
+        # Imported here: status.py insists on a project config as soon as it loads.
+        from status import readiness
+        print("\nreadiness:")
+        blockers = readiness(api, app, version, args.platform)
+        print()
+        if blockers:
+            print(f"  !!      {len(blockers)} blocker(s): {', '.join(blockers)}")
+            if args.apply and not args.ignore_blockers:
+                sys.exit("refusing to submit: fix the blockers, or pass --ignore-blockers")
         print(f"  {mode}SUBMIT  {args.platform} {vstr} for App Review")
         if args.apply:
             sub = api.post("/v1/reviewSubmissions", {"data": {
