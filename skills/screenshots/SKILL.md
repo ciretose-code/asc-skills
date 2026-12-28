@@ -14,11 +14,13 @@ Toolkit: `$T` = `<this skill's base directory>/../../toolkit`. Requires asc:setu
 ## 1. Plan
 
 - **Which sets** — `python3 $T/app_screenshots.py --families` prints every family,
-  display type and canvas. Minimums: iPhone 6.9" (or 6.5" substitute); **iPad 13"
+  display type and canvas. Minimums: iPhone 6.3" (`iphone61`, which
+  Apple lists as required) and 6.9" (or 6.5" substitute); **iPad 13"
   if the app runs on iPad — 12.9" alone does not satisfy it**; Mac 16:10; Watch,
   TV, Vision if shipped. Up to 10 per set, per locale. **iPhone Duo** (`iphoneduo`) is
   required from April 2027 for apps on the iOS 27.1 SDK, and earns a product page badge;
   the simulator boots folded, showing the outer display (1398×2034).
+  Capture it with `SIM_DISPLAY=1`.
 - **Shot list** — ordered, with a caption each. Lead with the differentiator:
   frame 1 is the only one most people see. Write it to `marketing/screenshots/README.md`.
 - **Deterministic state** — the same data on every device and every recapture.

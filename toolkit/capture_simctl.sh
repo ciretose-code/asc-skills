@@ -28,6 +28,7 @@ Environment:
   SETUP_HOOK   script run once after install + first launch, with
                $UDID $BUNDLE_ID $CONTAINER exported
   APPEARANCE   light | dark (default: light)
+  SIM_DISPLAY  which screen to capture, for simulators with two (iPhone Duo: 1 = outer)
 
 shots-file format — one shot per line:
   <name> <settle-seconds> [launch args...]
@@ -141,7 +142,9 @@ while IFS= read -r line || [[ -n "$line" ]]; do
   sleep 1
   xcrun simctl launch "$UDID" "$BUNDLE_ID" "${launch[@]}" >/dev/null
   sleep "$settle"
-  xcrun simctl io "$UDID" screenshot --type=png "$OUT/$name.png" >/dev/null 2>&1
+  if ! shot_error=$(xcrun simctl io "$UDID" screenshot --type=png ${SIM_DISPLAY:+--display=$SIM_DISPLAY} "$OUT/$name.png" 2>&1); then
+    echo "could not capture $name (two screens? set SIM_DISPLAY):"; echo "$shot_error"; exit 1
+  fi
   echo "    $name.png"
 done < "$SHOTS"
 
