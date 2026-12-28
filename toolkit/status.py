@@ -124,6 +124,13 @@ def check_locale(api: ASC, locale: str, info_loc: dict | None, ver_loc: dict | N
         counts = {f: usable.get(FAMILIES[f][0], 0) for f in families}
         check(max(counts.values()) > 0, f"{tag}{label} screenshots",
               "  ".join(f"{f}={n}" for f, n in counts.items()), blocker=primary)
+    if platform == "IOS" and "iphone" in DEVICES and primary:
+        # Apple's specifications page lists this size as required. Whether App Store Connect
+        # refuses a submission without it is unconfirmed, so it doesn't block.
+        medium = usable.get(FAMILIES["iphone61"][0], 0)
+        check(medium > 0, "iphone medium screenshots",
+              f"iphone61={medium}" + ("" if medium else "  (Apple lists 1206x2622 or 1179x2556 as required)"),
+              blocker=False)
     for display, count in broken.items():
         check(False, f"{tag}{display} screenshots failed processing",
               f"({count}; re-upload with app_screenshots.py --replace)")

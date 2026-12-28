@@ -287,6 +287,18 @@ class ReadinessTests(ApiTestCase):
         code, out = self.run_main(status)
         self.assertEqual(code, 0, out)
 
+    def test_missing_medium_iphone_set_is_noted_without_blocking(self) -> None:
+        code, out = self.run_main(status)
+        self.assertEqual(code, 0, out)
+        self.assertRegex(out, r"note +iphone medium screenshots")
+        self.store.routes["/v1/appStoreVersionLocalizations/en/appScreenshotSets"].append(
+            row("appScreenshotSets", "medium", screenshotDisplayType="APP_IPHONE_61"))
+        self.store.routes["/v1/appScreenshotSets/medium/appScreenshots"] = [
+            row("appScreenshots", "m1", assetDeliveryState={"state": "COMPLETE"})]
+        code, out = self.run_main(status)
+        self.assertEqual(code, 0, out)
+        self.assertRegex(out, r"ok +iphone medium screenshots")
+
     def test_failed_screenshot_blocks(self) -> None:
         self.store.routes["/v1/appScreenshotSets/set/appScreenshots"].append(
             row("appScreenshots", "s2", assetDeliveryState={"state": "FAILED"}))
