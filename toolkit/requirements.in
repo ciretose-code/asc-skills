@@ -4,5 +4,5 @@
 pyjwt>=2.15.1
 cryptography>=51.0.1
 requests>=2.34.2
-python-dotenv>=1.2.4
+python-dotenv>=1.2.5
 pillow>=13.0.0
