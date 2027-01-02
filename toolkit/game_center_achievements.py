@@ -29,149 +29,45 @@ import datetime as dt
 import json
 import os
 import sys
-import time
 from pathlib import Path
 from typing import Optional
-
-try:
-    import jwt
-    import requests
-except ImportError:
-    sys.exit("Install dependencies first:  python3 -m pip install -r "
-             f"{Path(__file__).resolve().parent / 'requirements.txt'}")
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import asc_client  # noqa: E402  (loads credentials from ~/.config/asc/.env)
 
-BUNDLE_ID_DEFAULT = asc_client.BUNDLE_ID
-BASE_URL = "https://api.appstoreconnect.apple.com/v1"
-BASE_URL_V2 = "https://api.appstoreconnect.apple.com/v2"
 DEFAULT_LOCALE = asc_client.PRIMARY_LOCALE
 ACHIEVEMENTS_JSON = asc_client.project_path("achievements")
 DEFAULT_ICONS_DIR = asc_client.project_path("achievementIcons")
 DEFAULT_FAILURE_LOG = ACHIEVEMENTS_JSON.parent / "image_upload_failures.json"
-UPLOAD_TIMEOUT = 120
 FILE_FIELDS = "referenceName,vendorIdentifier,points,showBeforeEarned,repeatable"
-
-
-# ── JWT ───────────────────────────────────────────────────────────────────────
-
-def make_token(key_id: str, issuer_id: str, key_path: str) -> str:
-    private_key = Path(key_path).expanduser().read_text()
-    now = int(time.time())
-    payload = {
-        "iss": issuer_id,
-        "iat": now,
-        "exp": now + 1200,
-        "aud": "appstoreconnect-v1",
-    }
-    return jwt.encode(
-        payload, private_key, algorithm="ES256", headers={"kid": key_id}
-    )
 
 
 # ── API client ────────────────────────────────────────────────────────────────
 
-TOKEN_LIFETIME = 1200        # seconds ASC tokens are valid
-TOKEN_REFRESH_AFTER = 900   # refresh after 15 minutes to keep a buffer
+class Client(asc_client.ASC):
+    """The toolkit's client, except that a dry run prints each write instead."""
 
-
-class ASCClient:
-    def __init__(self, token: str, dry_run: bool = False,
-                 key_id: str = "", issuer_id: str = "", key_path: str = "") -> None:
+    def __init__(self, dry_run: bool) -> None:
+        super().__init__()
         self.dry_run = dry_run
-        self._key_id = key_id
-        self._issuer_id = issuer_id
-        self._key_path = key_path
-        self._token_age = int(time.time())
-        self._s = requests.Session()
-        self._s.headers["Authorization"] = f"Bearer {token}"
-        self._s.headers["Content-Type"] = "application/json"
-
-    def _refresh_if_needed(self) -> None:
-        if self._key_id and int(time.time()) - self._token_age >= TOKEN_REFRESH_AFTER:
-            token = make_token(self._key_id, self._issuer_id, self._key_path)
-            self._s.headers["Authorization"] = f"Bearer {token}"
-            self._token_age = int(time.time())
-            print("  [token refreshed]")
-
-    def get(self, path: str, params: Optional[dict] = None) -> dict:
-        self._refresh_if_needed()
-        url = _to_url(path)
-        response = self._s.get(url, params=params, timeout=UPLOAD_TIMEOUT)
-        _raise(response)
-        return response.json()
-
-    def get_optional(self, path: str, params: Optional[dict] = None) -> Optional[dict]:
-        self._refresh_if_needed()
-        url = _to_url(path)
-        response = self._s.get(url, params=params, timeout=UPLOAD_TIMEOUT)
-        if response.status_code == 404:
-            return None
-        _raise(response)
-        return response.json()
-
-    def get_all(self, path: str, params: Optional[dict] = None) -> list:
-        self._refresh_if_needed()
-        params = {**(params or {}), "limit": 200}
-        results = []
-        url: Optional[str] = _to_url(path)
-        while url:
-            response = self._s.get(url, params=params, timeout=UPLOAD_TIMEOUT)
-            _raise(response)
-            body = response.json()
-            results.extend(body.get("data", []))
-            url = body.get("links", {}).get("next")
-            params = {}
-        return results
 
     def post(self, path: str, body: dict) -> dict:
-        self._refresh_if_needed()
         if self.dry_run:
             print(f"    [dry-run] POST {path}")
             return {"data": {"id": "DRY_RUN", "attributes": {}}}
-        response = self._s.post(_to_url(path), json=body, timeout=UPLOAD_TIMEOUT)
-        _raise(response)
-        return response.json()
+        return super().post(path, body)
 
     def patch(self, path: str, body: dict) -> dict:
-        self._refresh_if_needed()
         if self.dry_run:
-            resource_id = path.rsplit("/", 1)[-1]
             print(f"    [dry-run] PATCH {path}")
-            return {"data": {"id": resource_id, "attributes": {}}}
-        response = self._s.patch(_to_url(path), json=body, timeout=UPLOAD_TIMEOUT)
-        _raise(response)
-        return response.json()
+            return {"data": {"id": path.rsplit("/", 1)[-1], "attributes": {}}}
+        return super().patch(path, body)
 
-    def delete(self, path: str) -> None:
+    def delete(self, path: str) -> dict:
         if self.dry_run:
             print(f"    [dry-run] DELETE {path}")
-            return
-        response = self._s.delete(_to_url(path), timeout=UPLOAD_TIMEOUT)
-        _raise(response)
-
-
-def _to_url(path: str) -> str:
-    if path.startswith("https://"):
-        return path
-    if path.startswith("/v2/"):
-        return f"{BASE_URL_V2}{path[3:]}"
-    return f"{BASE_URL}{path}"
-
-
-def _raise(response: "requests.Response") -> None:
-    if not response.ok:
-        try:
-            detail = json.dumps(response.json(), indent=2)
-        except Exception:
-            detail = response.text
-        print(
-            f"\nAPI error {response.status_code} {response.request.method} "
-            f"{response.request.url}:\n{detail}",
-            file=sys.stderr,
-        )
-        response.raise_for_status()
+            return {}
+        return super().delete(path)
 
 
 # ── attribute helpers ─────────────────────────────────────────────────────────
@@ -268,7 +164,7 @@ def record_image_failure(state: dict, achievement: dict, image_path: Path, exc: 
         "referenceName": achievement["referenceName"],
         "title": achievement["title"],
         "imagePath": display_path(image_path),
-        "lastError": str(exc),
+        "lastError": str(exc).strip(),
         "failedAt": timestamp(),
         "attempts": int(existing.get("attempts", 0)) + 1,
     }
@@ -287,19 +183,8 @@ def display_path(path: Path) -> str:
 
 # ── API helpers ───────────────────────────────────────────────────────────────
 
-def find_app_id(client: ASCClient, bundle_id: str) -> str:
-    data = client.get("/apps", {"filter[bundleId]": bundle_id})
-    items = data.get("data", [])
-    if not items:
-        sys.exit(
-            f"No app found for bundle ID '{bundle_id}'.\n"
-            "Make sure the app exists in App Store Connect."
-        )
-    return items[0]["id"]
-
-
-def find_gcd_id(client: ASCClient, app_id: str) -> str:
-    data = client.get(f"/apps/{app_id}/gameCenterDetail")
+def find_gcd_id(client: Client, app_id: str) -> str:
+    data = client.get(f"/v1/apps/{app_id}/gameCenterDetail")
     game_center_detail = data.get("data")
     if not game_center_detail:
         sys.exit(
@@ -309,20 +194,20 @@ def find_gcd_id(client: ASCClient, app_id: str) -> str:
     return game_center_detail["id"]
 
 
-def list_existing(client: ASCClient, gcd_id: str) -> dict:
-    items = client.get_all(
-        f"/gameCenterDetails/{gcd_id}/gameCenterAchievements",
-        {"fields[gameCenterAchievements]": FILE_FIELDS},
+def list_existing(client: Client, gcd_id: str) -> dict:
+    items = client.paged(
+        f"/v1/gameCenterDetails/{gcd_id}/gameCenterAchievements",
+        **{"fields[gameCenterAchievements]": FILE_FIELDS},
     )
     return {item["attributes"]["vendorIdentifier"]: item for item in items}
 
 
-def get_localizations_map(client: ASCClient, achievement_id: str) -> dict:
-    items = client.get_all(f"/gameCenterAchievements/{achievement_id}/localizations")
+def get_localizations_map(client: Client, achievement_id: str) -> dict:
+    items = client.paged(f"/v1/gameCenterAchievements/{achievement_id}/localizations")
     return {item["attributes"]["locale"]: item for item in items}
 
 
-def create_achievement(client: ASCClient, achievement: dict, gcd_id: str) -> str:
+def create_achievement(client: Client, achievement: dict, gcd_id: str) -> str:
     body = {
         "data": {
             "type": "gameCenterAchievements",
@@ -334,21 +219,21 @@ def create_achievement(client: ASCClient, achievement: dict, gcd_id: str) -> str
             },
         }
     }
-    result = client.post("/gameCenterAchievements", body)
+    result = client.post("/v1/gameCenterAchievements", body)
     return result["data"]["id"]
 
 
-def update_achievement(client: ASCClient, achievement_id: str, achievement: dict) -> None:
+def update_achievement(client: Client, achievement_id: str, achievement: dict) -> None:
     attrs = {key: value for key, value in _ach_attrs(achievement).items() if key != "vendorIdentifier"}
     client.patch(
-        f"/gameCenterAchievements/{achievement_id}",
+        f"/v1/gameCenterAchievements/{achievement_id}",
         {"data": {"type": "gameCenterAchievements", "id": achievement_id, "attributes": attrs}},
     )
 
 
-def create_localization(client: ASCClient, achievement_id: str, achievement: dict, locale: str = DEFAULT_LOCALE) -> str:
+def create_localization(client: Client, achievement_id: str, achievement: dict, locale: str = DEFAULT_LOCALE) -> str:
     result = client.post(
-        "/gameCenterAchievementLocalizations",
+        "/v1/gameCenterAchievementLocalizations",
         {
             "data": {
                 "type": "gameCenterAchievementLocalizations",
@@ -364,10 +249,10 @@ def create_localization(client: ASCClient, achievement_id: str, achievement: dic
     return result["data"]["id"]
 
 
-def update_localization(client: ASCClient, localization_id: str, achievement: dict, locale: str = DEFAULT_LOCALE) -> None:
+def update_localization(client: Client, localization_id: str, achievement: dict, locale: str = DEFAULT_LOCALE) -> None:
     attrs = {key: value for key, value in _loc_attrs(achievement, locale).items() if key != "locale"}
     client.patch(
-        f"/gameCenterAchievementLocalizations/{localization_id}",
+        f"/v1/gameCenterAchievementLocalizations/{localization_id}",
         {
             "data": {
                 "type": "gameCenterAchievementLocalizations",
@@ -378,19 +263,18 @@ def update_localization(client: ASCClient, localization_id: str, achievement: di
     )
 
 
-def get_image_for_localization(client: ASCClient, localization_id: str) -> Optional[dict]:
-    response = client.get_optional(
-        f"/v2/gameCenterAchievementLocalizations/{localization_id}/image",
-        {
-            "fields[gameCenterAchievementImages]": "fileName,fileSize,imageAsset,assetDeliveryState"
-        },
-    )
-    if not response:
+def get_image_for_localization(client: Client, localization_id: str) -> Optional[dict]:
+    # Not `get_soft`: only a 404 means there is no image. Any other error has to
+    # stop here, or the current image would be taken as missing.
+    path = f"/v2/gameCenterAchievementLocalizations/{localization_id}/image"
+    response = client.request("GET", path, params={
+        "fields[gameCenterAchievementImages]": "fileName,fileSize,imageAsset,assetDeliveryState"})
+    if response.status_code == 404:
         return None
-    return response.get("data")
+    return client._check(response, f"GET {path}").get("data")
 
 
-def create_image_reservation(client: ASCClient, localization_id: str, image_path: Path) -> dict:
+def create_image_reservation(client: Client, localization_id: str, image_path: Path) -> dict:
     body = {
         "data": {
             "type": "gameCenterAchievementImages",
@@ -411,11 +295,11 @@ def create_image_reservation(client: ASCClient, localization_id: str, image_path
     return client.post("/v2/gameCenterAchievementImages", body)
 
 
-def delete_image(client: ASCClient, image_id: str) -> None:
+def delete_image(client: Client, image_id: str) -> None:
     client.delete(f"/v2/gameCenterAchievementImages/{image_id}")
 
 
-def mark_image_uploaded(client: ASCClient, image_id: str) -> None:
+def mark_image_uploaded(client: Client, image_id: str) -> None:
     client.patch(
         f"/v2/gameCenterAchievementImages/{image_id}",
         {
@@ -426,45 +310,6 @@ def mark_image_uploaded(client: ASCClient, image_id: str) -> None:
             }
         },
     )
-
-
-def upload_reserved_asset(reservation: dict, image_path: Path, dry_run: bool) -> None:
-    operations = (
-        reservation.get("data", {})
-        .get("attributes", {})
-        .get("uploadOperations", [])
-    )
-    if not operations:
-        raise RuntimeError(f"No upload operations returned for {image_path.name}")
-
-    if dry_run:
-        print(f"    [dry-run] UPLOAD {image_path.name}")
-        return
-
-    payload = image_path.read_bytes()
-    for operation in operations:
-        method = (operation.get("method") or "PUT").upper()
-        url = operation.get("url")
-        if not url:
-            raise RuntimeError(f"Upload operation for {image_path.name} is missing a URL")
-
-        offset = int(operation.get("offset") or 0)
-        length = int(operation.get("length") or (len(payload) - offset))
-        chunk = payload[offset:offset + length]
-        headers = {
-            header["name"]: header["value"]
-            for header in operation.get("requestHeaders", [])
-            if header.get("name") and header.get("value") is not None
-        }
-
-        response = requests.request(
-            method,
-            url,
-            headers=headers,
-            data=chunk,
-            timeout=UPLOAD_TIMEOUT,
-        )
-        _raise(response)
 
 
 def resolve_image_path(achievement: dict, icons_dir: Path) -> Path:
@@ -487,7 +332,7 @@ def asset_state(image_record: Optional[dict]) -> str:
 
 
 def sync_image(
-    client: ASCClient,
+    client: Client,
     localization_id: str,
     achievement: dict,
     icons_dir: Path,
@@ -509,6 +354,10 @@ def sync_image(
     if same_file:
         return "unchanged"
 
+    problem = asc_client.alpha_problem(image_path)
+    if problem:  # before the current image is deleted
+        raise ValueError(f"{image_path.name} {problem}")
+
     action = "replace" if remote_image else "upload"
     if client.dry_run:
         print(f"    [dry-run] {action.upper()} image {image_path.name}")
@@ -519,7 +368,7 @@ def sync_image(
 
     reservation = create_image_reservation(client, localization_id, image_path)
     image_id = reservation["data"]["id"]
-    upload_reserved_asset(reservation, image_path, dry_run=False)
+    asc_client.upload(reservation["data"]["attributes"].get("uploadOperations") or [], image_path)
     mark_image_uploaded(client, image_id)
     return action
 
@@ -527,7 +376,7 @@ def sync_image(
 # ── sync ──────────────────────────────────────────────────────────────────────
 
 def sync(
-    client: ASCClient,
+    client: Client,
     bundle_id: str,
     sync_images: bool,
     icons_dir: Path,
@@ -551,7 +400,7 @@ def sync(
     print(f"Loaded {len(local)} achievements from {ACHIEVEMENTS_JSON.name}")
 
     print(f"\nFetching app '{bundle_id}'...")
-    app_id = find_app_id(client, bundle_id)
+    app_id = client.app_id(bundle_id)
     print(f"  App ID: {app_id}")
 
     print("Fetching Game Center detail...")
@@ -564,6 +413,8 @@ def sync(
 
     created = updated = unchanged = errors = 0
 
+    # asc_client reports errors with sys.exit. One bad achievement must not end the
+    # run or skip the failure log, so SystemExit is caught here too.
     for achievement in local:
         vendor_id = achievement["id"]
         reference_name = achievement["referenceName"]
@@ -575,7 +426,7 @@ def sync(
                 try:
                     statuses = [sync_image(client, loc_id, achievement, icons_dir) for loc_id in all_loc_ids]
                     image_status = statuses[0] if len(set(statuses)) == 1 else f"{statuses.count('upload')}up/{statuses.count('unchanged')}ok"
-                except Exception as exc:
+                except (Exception, SystemExit) as exc:
                     if not client.dry_run:
                         image_path = resolve_image_path(achievement, icons_dir)
                         record_image_failure(failure_state, achievement, image_path, exc)
@@ -591,9 +442,9 @@ def sync(
                 unchanged += 1
 
             print(f"{metadata_status:9} image={image_status:9} {reference_name}")
-        except Exception as exc:
+        except (Exception, SystemExit) as exc:
             errors += 1
-            print(f"error     image=error     {reference_name} — {exc}", file=sys.stderr)
+            print(f"error     image=error     {reference_name} — {str(exc).strip()}", file=sys.stderr)
 
     if sync_images and not client.dry_run:
         save_failure_state(failure_log, failure_state)
@@ -615,7 +466,7 @@ def sync(
     return 1 if errors else 0
 
 
-def sync_metadata(client: ASCClient, achievement: dict, gcd_id: str, existing: dict) -> tuple[str, list[str]]:
+def sync_metadata(client: Client, achievement: dict, gcd_id: str, existing: dict) -> tuple[str, list[str]]:
     vendor_id = achievement["id"]
     target_locales = _target_locales(achievement)
 
@@ -669,13 +520,6 @@ def sync_metadata(client: ASCClient, achievement: dict, gcd_id: str, existing: d
 
 # ── entry point ───────────────────────────────────────────────────────────────
 
-def require_env(name: str) -> str:
-    value = os.environ.get(name, "").strip()
-    if not value:
-        sys.exit(f"Missing required env var: {name}")
-    return value
-
-
 def main() -> None:
     parser = argparse.ArgumentParser(
         description=__doc__,
@@ -720,12 +564,6 @@ def main() -> None:
     if args.skip_images and args.only_failed_images:
         parser.error("--only-failed-images cannot be combined with --skip-images")
 
-    asc_client.warn_project_env()
-    key_id = require_env("ASC_KEY_ID")
-    issuer_id = require_env("ASC_ISSUER_ID")
-    key_path = require_env("ASC_KEY_PATH")
-    if not Path(key_path).expanduser().is_absolute():
-        key_path = str(asc_client.REPO / key_path)
     bundle_id = args.bundle_id or os.environ.get("ASC_BUNDLE_ID", "").strip() or asc_client.require_bundle_id(None)
     icons_dir = Path(args.icons_dir).expanduser().resolve()
     failure_log = Path(args.failure_log).expanduser().resolve()
@@ -734,9 +572,7 @@ def main() -> None:
     if dry_run:
         print("─── DRY RUN — no changes will be written (pass --apply) ───\n")
 
-    token = make_token(key_id, issuer_id, key_path)
-    client = ASCClient(token, dry_run=dry_run,
-                       key_id=key_id, issuer_id=issuer_id, key_path=key_path)
+    client = Client(dry_run)
     exit_code = sync(
         client,
         bundle_id,
