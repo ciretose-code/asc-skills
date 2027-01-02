@@ -39,8 +39,8 @@ SHOTS_DIR = project_path("iapReview")
 RESOURCE = "subscriptionAppStoreReviewScreenshots"
 
 
-def flattened(path: Path) -> Path:
-    """`path` itself if it has no alpha channel, else an RGB copy in a temp file."""
+def flattened(path: Path, folder: Path) -> Path:
+    """`path` itself if it has no alpha channel, else an RGB copy in `folder`."""
     from PIL import Image
     with Image.open(path) as im:
         if im.mode not in ("RGBA", "LA") and "transparency" not in im.info:
@@ -48,9 +48,9 @@ def flattened(path: Path) -> Path:
         rgba = im.convert("RGBA")
         canvas = Image.new("RGB", rgba.size, (255, 255, 255))
         canvas.paste(rgba, mask=rgba.getchannel("A"))
-    out = Path(tempfile.mkdtemp()) / path.name
+    out = folder / path.name
     canvas.save(out, "PNG")
-    print(f"  flattened alpha channel -> {out}")
+    print("  flattened alpha channel")
     return out
 
 
@@ -77,16 +77,17 @@ def push(api: ASC, sub: dict, path: Path, args) -> int:
         return 1
     if existing:
         api.delete(f"/v1/{RESOURCE}/{existing['id']}")
-    flat = flattened(path)
-    reserved = api.post(f"/v1/{RESOURCE}", {"data": {
-        "type": RESOURCE,
-        "attributes": {"fileName": path.name, "fileSize": flat.stat().st_size},
-        "relationships": {"subscription": {"data": {"type": "subscriptions", "id": sub_id}}},
-    }})["data"]
-    upload(reserved["attributes"].get("uploadOperations") or [], flat)
-    api.patch(f"/v1/{RESOURCE}/{reserved['id']}", {"data": {
-        "type": RESOURCE, "id": reserved["id"],
-        "attributes": {"uploaded": True, "sourceFileChecksum": md5(flat)}}})
+    with tempfile.TemporaryDirectory() as folder:
+        flat = flattened(path, Path(folder))
+        reserved = api.post(f"/v1/{RESOURCE}", {"data": {
+            "type": RESOURCE,
+            "attributes": {"fileName": path.name, "fileSize": flat.stat().st_size},
+            "relationships": {"subscription": {"data": {"type": "subscriptions", "id": sub_id}}},
+        }})["data"]
+        upload(reserved["attributes"].get("uploadOperations") or [], flat)
+        api.patch(f"/v1/{RESOURCE}/{reserved['id']}", {"data": {
+            "type": RESOURCE, "id": reserved["id"],
+            "attributes": {"uploaded": True, "sourceFileChecksum": md5(flat)}}})
     state = delivery_state(api, f"/v1/{RESOURCE}/{reserved['id']}")
     if delivery_failed(state):
         sys.exit(f"  {state}")

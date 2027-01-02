@@ -64,6 +64,9 @@ python3 $T/app_screenshots.py --apply         # fills empty sets
 python3 $T/app_screenshots.py --apply --replace --only ipad13   # redo one set
 ```
 
+`--replace` deletes the current screenshots only once the new ones are accepted. If one
+is refused, it stops and keeps what it can: fix the file and run `--replace` again.
+
 Needs an editable version (asc:release). Confirm with `python3 $T/status.py`.
 
 ## IAP / subscription review screenshots

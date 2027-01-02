@@ -83,8 +83,11 @@ def wanted_review() -> dict:
     demo = project_path("review") / "demo_account.txt"
     if demo.exists():
         d = kv_file(demo)
-        attrs.update(demoAccountRequired=True, demoAccountName=d.get("username", ""),
-                     demoAccountPassword=d.get("password", ""))
+        for field in ("username", "password"):
+            if not d.get(field):
+                sys.exit(f"demo_account.txt has no {field}: App Review could not sign in")
+        attrs.update(demoAccountRequired=True, demoAccountName=d["username"],
+                     demoAccountPassword=d["password"])
     else:
         attrs["demoAccountRequired"] = False
     return attrs
