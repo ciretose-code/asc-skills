@@ -174,6 +174,14 @@ def project_path(key: str) -> Path:
     return (REPO / value).resolve()
 
 
+def file_name(name: str, what: str) -> str:
+    """`name`, if it is safe as one part of a path. Locales, ids and captions come
+    from files, flags and the API, and one like `../x` would lead somewhere else."""
+    if name in ("", ".", "..") or "/" in name or "\0" in name:
+        sys.exit(f"{what} {name!r} can't be used as a file name")
+    return name
+
+
 def product_prefix() -> str:
     """Product ids are `<prefix><suffix>`; the prefix defaults to `<bundleId>.`."""
     ensure_config()

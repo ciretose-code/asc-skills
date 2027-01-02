@@ -91,6 +91,6 @@ screenshots: use asc:creative-assets.
 | "wrong size" on a correctly sized file | **Alpha channel.** simctl and ImageRenderer write RGBA — flatten |
 | iPad section still incomplete | 12.9" (2048×2732) uploaded; 13" (2064×2752) required |
 | Shots differ between devices / recaptures | State not injected — use fixed seeds/fixtures |
-| Padlocks / empty states in frames | Entitlements absent in the simulator — add a DEBUG-only "own everything" hook, compiled out of release |
+| Padlocks / empty states in frames | Entitlements absent in the simulator — add an "own everything" hook inside `#if DEBUG && targetEnvironment(simulator)`, never plain `#if DEBUG` (capture-methods.md) |
 | iPad frames show today's date | simctl can't pin the iPad date; note it or crop in compose |
 | Upload "already has one" after a failure | Uncommitted reservation — rerun with `--replace` |

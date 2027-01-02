@@ -317,7 +317,7 @@ def resolve_image_path(achievement: dict, icons_dir: Path) -> Path:
     if image_asset:
         path = Path(image_asset)
         return path if path.is_absolute() else asc_client.REPO / path
-    return icons_dir / f"{achievement['id']}.png"
+    return icons_dir / f"{asc_client.file_name(achievement['id'], 'achievement id')}.png"
 
 
 def asset_state(image_record: Optional[dict]) -> str:

@@ -36,7 +36,8 @@ shots-file format — one shot per line:
   01-hero      6  -screenshotMode -screen home
   02-detail    7  -screenshotMode -screen detail -item sample
   03-dark      6  -screenshotMode -screen home -AppleInterfaceStyle Dark
-  @hook prepare_run.sh   # runs that script between shots (same env)
+  @hook prepare_run.sh   # runs that script between shots (same env); it must be
+                         # in the shots file's folder or below
 
 Examples:
   capture_simctl.sh "iPhone 17 Pro Max" out/iphone shots.txt
@@ -69,6 +70,34 @@ OUT="${2:?out dir}"
 SHOTS="${3:?shots file}"
 APP="${4:-}"
 HERE="${0:A:h}"
+
+fail() { echo "$SHOTS: $1" >&2; exit 1; }
+
+# The script an @hook line names. Sets HOOK to its real path, inside the shots folder.
+find_hook() {
+  local name="${${1#@hook}//[[:space:]]/}"
+  HOOK="${SHOTS:h}/$name"
+  [[ "$name" == /* ]] && HOOK="$name"
+  HOOK="${HOOK:A}"
+  [[ -n "$name" && -f "$HOOK" ]] || fail "no such hook: $name"
+  [[ "$HOOK" == "${${SHOTS:h}:A}"/* ]] || fail "hook is outside the shots folder: $name"
+}
+
+# Check every line first, so a mistake stops the run before the simulator is touched.
+[[ -f "$SHOTS" ]] || { echo "no such shots file: $SHOTS" >&2; exit 1; }
+while IFS= read -r line || [[ -n "$line" ]]; do
+  line="${line%%#*}"
+  [[ -z "${line//[[:space:]]/}" ]] && continue
+  if [[ "$line" == @hook* ]]; then
+    find_hook "$line"
+    continue
+  fi
+  args=(${(z)line})
+  [[ "${args[1]}" =~ '^[A-Za-z0-9._-]+$' ]] ||
+    fail "shot name may only have letters, digits, dots, dashes and underscores: ${args[1]}"
+  [[ "${args[2]:-}" =~ '^[0-9]+(\.[0-9]+)?$' ]] ||
+    fail "${args[1]}: settle must be a number of seconds, got \"${args[2]:-}\""
+done < "$SHOTS"
 
 if [[ -z "${BUNDLE_ID:-}" ]]; then
   BUNDLE_ID=$(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import asc_client as a; a.ensure_config(); print(a.BUNDLE_ID or "")' "$HERE" "${CONFIG_ARG[@]}")
@@ -129,11 +158,12 @@ fi
 echo "==> capturing into $OUT"
 while IFS= read -r line || [[ -n "$line" ]]; do
   line="${line%%#*}"
-  [[ -z "${line// /}" ]] && continue
+  [[ -z "${line//[[:space:]]/}" ]] && continue
   if [[ "$line" == @hook* ]]; then
-    hook="${${line#@hook}// /}"
+    find_hook "$line"
+    echo "    hook: $HOOK"
     xcrun simctl terminate "$UDID" "$BUNDLE_ID" >/dev/null 2>&1 || true
-    zsh "${SHOTS:h}/$hook"
+    zsh "$HOOK"
     continue
   fi
   args=(${(z)line})

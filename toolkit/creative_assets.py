@@ -29,7 +29,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import asset_library  # noqa: E402
 from asc_client import (ASC, APP_PLATFORMS, LOCALES, PLATFORMS,  # noqa: E402
-                        add_config_argument, alpha_problem, dimensions, project_path)
+                        add_config_argument, alpha_problem, dimensions, project_path,
+                        file_name)
 
 HEADER, SEARCH = "PRODUCT_PAGE_HEADER_ASSET", "APP_STORE_SEARCH_RESULTS_ASSET"
 PLACEMENTS = {HEADER: "header", SEARCH: "search"}
@@ -49,7 +50,7 @@ def find(folder: Path, kind: str) -> Path | None:
 
 def file_for(root: Path, placement: str, locale: str) -> tuple | None:
     """(file, kind): the locale's own files first, a specific image before universal."""
-    for folder in (root / locale, root):
+    for folder in (root / file_name(locale, "locale"), root):
         for kind in (PLACEMENTS[placement], "universal"):
             if path := find(folder, kind):
                 return path, kind

@@ -39,7 +39,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from asc_client import (ASC, add_config_argument, product_prefix,  # noqa: E402  (shared auth)
+from asc_client import (ASC, add_config_argument, file_name, product_prefix,  # noqa: E402  (shared auth)
                         project_path, storekit)
 
 REVIEW_DIR = project_path("iapReview")
@@ -66,7 +66,8 @@ def check_limits(what: str, name: str, description: str | None = None) -> None:
 
 
 def review_note(product_id: str) -> str | None:
-    path = REVIEW_DIR / f"{product_id.removeprefix(PRODUCT_PREFIX)}.txt"
+    suffix = file_name(product_id.removeprefix(PRODUCT_PREFIX), "product id")
+    path = REVIEW_DIR / f"{suffix}.txt"
     return path.read_text().strip() if path.exists() else None
 
 

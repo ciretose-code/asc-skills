@@ -25,6 +25,9 @@ import sys
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from asc_client import file_name  # noqa: E402
+
 
 def hex_rgb(text):
     text = text.lstrip("#")
@@ -140,6 +143,8 @@ def main():
     parser.add_argument("--weight", default="Bold")
     opts = parser.parse_args()
     captions = json.loads(opts.captions.read_text())
+    for stem in captions:
+        file_name(stem, "caption name")
     for stem, caption in sorted(captions.items()):
         src = next((opts.raw / f"{stem}{ext}" for ext in (".png", ".jpg", ".jpeg")
                     if (opts.raw / f"{stem}{ext}").exists()), None)

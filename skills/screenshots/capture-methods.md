@@ -12,6 +12,11 @@ into each screen** from launch arguments, and the harness relaunches it per shot
    - `-ownAll` (or similar) — force every entitlement owned, *without* writing to
      defaults. StoreKit entitlements don't exist under `simctl launch`, and an
      entitlements-as-truth store will otherwise shoot padlocks.
+     **This one unlocks paid features, so give it a stricter guard:**
+     `#if DEBUG && targetEnvironment(simulator)`. Custom configurations such as
+     Staging or Beta often define `DEBUG` too; this keeps it out of every build
+     that runs on a device. Then launch a **Release** build in the simulator with
+     `-ownAll` and confirm the locks still show.
    - `-palette`, `-AppleInterfaceStyle Dark` (system arg) for variants.
    - Hide transient UI (resume banners, tooltips, review prompts) in this mode.
 2. Produce **real state, not mock pixels**: generate it by running the app's own
@@ -24,7 +29,7 @@ into each screen** from launch arguments, and the harness relaunches it per shot
    # marketing/screenshots/shots.txt   name  settle  launch-args...
    01-hero      7  -ownAll -screen game
    02-library   7  -ownAll -screen library
-   @hook swap_state.sh
+   @hook swap_state.sh                # a script in this folder or below
    03-detail    8  -ownAll -screen detail -item sample
    ```
 
@@ -64,7 +69,8 @@ output_directory("./fastlane/screenshots")
 ```
 
 A UI test calls `snapshot("01-hero")` at each beat (after `setupSnapshot(app)`;
-pass the same DEBUG launch args as in A). Run `fastlane snapshot`, then move
+pass the same DEBUG launch args as in A, or try StoreKit Testing's `SKTestSession`
+with the app's `.storekit` file before adding `-ownAll`). Run `fastlane snapshot`, then move
 output into `<paths.screenshots>/<locale>/<family>/` for `app_screenshots.py`
 (fastlane's own `deliver` upload also works, but keep one uploader per project).
 
