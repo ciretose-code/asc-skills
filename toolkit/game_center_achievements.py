@@ -33,7 +33,7 @@ from pathlib import Path
 from typing import Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import asc_client  # noqa: E402  (loads credentials from ~/.config/asc/.env)
+import asc_client  # noqa: E402
 
 DEFAULT_LOCALE = asc_client.PRIMARY_LOCALE
 ACHIEVEMENTS_JSON = asc_client.project_path("achievements")

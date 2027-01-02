@@ -6,25 +6,26 @@ from `--config <file>`, else `$ASC_CONFIG`, else by walking up to the nearest
 **`asc.json`**. Everything app-specific — bundle id, platforms, locales, where
 the copy and images live — is read from that file. See `asc.example.json`.
 
-Credentials are looked up in this order, first hit wins per value:
+Credentials come from one of two places:
 
-  1. the environment (`ASC_ISSUER_ID`, `ASC_KEY_ID`, `ASC_KEY_PATH`)
-  2. `~/.config/asc/.env` — the recommended home, because one key with the
+  1. the environment (`ASC_ISSUER_ID`, `ASC_KEY_ID`, and `ASC_KEY_PATH` or
+     `ASC_KEY`), for CI, Linux, or a project that needs its own key
+  2. the macOS Keychain, where `auth.py` puts them. One key with the
      **App Manager** role works for every app on the team
 
-A `.env` inside the project is never loaded: it could set a proxy and CA bundle
-and so hand the API token to whoever wrote it. `warn_project_env` points out one
-that used to supply credentials.
-
-`ASC_KEY_PATH` may be a path to the `.p8` (recommended: `~/.config/asc/`, mode
-600) or the PEM pasted inline.
+`ASC_KEY_PATH` may be a path to the `.p8` or the PEM itself. No `.env` file is
+loaded, wherever it is: one in a project could set a proxy and CA bundle and so
+hand the API token to whoever wrote it. `auth.py --migrate` moves an old one.
 """
 from __future__ import annotations
 
 import argparse
+import base64
 import json
 import os
 import re
+import shlex
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -32,9 +33,8 @@ from pathlib import Path
 try:
     import jwt  # PyJWT
     import requests
-    from dotenv import dotenv_values, load_dotenv
 except ImportError:  # pragma: no cover - dependency hint
-    sys.exit("needs PyJWT, cryptography, requests and python-dotenv:\n  "
+    sys.exit("needs PyJWT, cryptography and requests:\n  "
              "python3 -m pip install -r "
              f"{Path(__file__).resolve().parent / 'requirements.txt'}")
 
@@ -234,85 +234,145 @@ def project_version() -> str | None:
 
 # -- Credentials ---------------------------------------------------------------
 
-GLOBAL_ENV = Path("~/.config/asc/.env").expanduser()
-if GLOBAL_ENV.exists():
-    load_dotenv(GLOBAL_ENV, override=False)  # the environment wins
+SECURITY = "/usr/bin/security"
+KEYCHAIN_SERVICE = "asc-toolkit"
+AUTH = f"python3 {shlex.quote(str(TOOLKIT / 'auth.py'))}"
+
+# Where earlier versions read credentials, in the order they won.
+OLD_ENV_FILES = (REPO / ".env", REPO / "Scripts" / "asc" / ".env",
+                 Path("~/.config/asc/.env").expanduser())
+
+ENV_LINE = re.compile(
+    r"""^[ \t]*(?:export[ \t]+)?([A-Za-z_][\w.]*)[ \t]*=[ \t]*"""
+    r"""(?:"((?:[^"\\]|\\.)*)"|'([^']*)'|([^\n]*))""", re.M | re.S)
 
 
-def warn_project_env() -> None:
-    """Say so when a project `.env` that used to supply credentials is ignored.
+def read_env_file(path: Path) -> dict[str, str]:
+    """The settings in an old `.env`, without putting any into the environment."""
+    try:
+        text = path.read_text() if path.is_file() else ""
+    except (OSError, UnicodeDecodeError):
+        return {}
+    out = {}
+    for name, double, single, bare in ENV_LINE.findall(text):
+        value = re.sub(r'\\(["\\])', r"\1", double) or single or re.split(r"\s#", bare)[0].strip()
+        out[name] = re.sub(r"\$\{(\w+)\}", lambda m: os.environ.get(m[1], ""), value)
+    return out
 
-    Said even when other credentials are found: the project file used to win, so
-    the key in use may have changed. Names only, never values; and nothing for a
-    `.env` that belongs to something else.
+
+def has_credentials(names) -> bool:
+    """Whether a `.env` with these names was for this toolkit, not something else."""
+    return any(n.startswith("ASC_") or n in ("ISSUER_ID", "KEY_ID", "KEY_PATH") for n in names)
+
+
+def warn_old_env() -> None:
+    """Say so when a `.env` that used to supply credentials is ignored.
+
+    Said even when other credentials are found: the old file may have held a
+    different key, and it leaves one in plain text. Names only, never values.
     """
-    for path in (REPO / ".env", REPO / "Scripts" / "asc" / ".env"):
-        try:
-            names = dotenv_values(path, interpolate=False) if path.is_file() else {}
-        except (OSError, UnicodeDecodeError):
-            continue
-        if not any(n.startswith("ASC_") or n in ("ISSUER_ID", "KEY_ID", "KEY_PATH")
-                   for n in names):
+    for path in OLD_ENV_FILES:
+        names = read_env_file(path)
+        if not has_credentials(names):
             continue
         print(f"note: {path} is no longer read.\n"
-              "  Move its ASC_ISSUER_ID, ASC_KEY_ID and ASC_KEY_PATH to ~/.config/asc/.env, with an\n"
-              "  absolute key path, then remove them here. If this project needs a different key\n"
-              "  from your other apps, export those variables in the environment instead.",
-              file=sys.stderr)
+              "  To move its key to the macOS Keychain and see what can then be deleted:\n"
+              f"    {AUTH} --migrate --from {shlex.quote(str(path))}\n"
+              "  If only this project needs that key, or this isn't a Mac, export ASC_ISSUER_ID,\n"
+              "  ASC_KEY_ID and ASC_KEY_PATH in the environment instead.", file=sys.stderr)
         if "ASC_BUNDLE_ID" in names:
             print("  ASC_BUNDLE_ID is not a credential: set \"bundleId\" in asc.json.",
                   file=sys.stderr)
 
 
-def _env(*names: str) -> str | None:
-    """First non-empty of `names`, quotes stripped. The bare `KEY_ID` spelling is
-    accepted because `.env` files get copied between projects."""
-    for name in names:
-        value = (os.environ.get(name) or "").strip().strip('"').strip("'")
-        if value:
-            return value
-    return None
+def read_key(value: str, *folders: Path) -> str:
+    """The PEM in `value`, or in the file it names, looked for in `folders`."""
+    if "BEGIN" in value:
+        return value.replace("\\n", "\n")
+    paths = [folder / Path(value).expanduser() for folder in folders]
+    for path in paths:
+        if path.is_file():
+            return path.read_text()
+    sys.exit(f"private key not found: {paths[0]}")
 
 
-def token() -> str:
-    """A 20-minute ES256 JWT. Apple rejects any lifetime longer than that."""
-    issuer = _env("ASC_ISSUER_ID", "ISSUER_ID")
-    key_id = _env("ASC_KEY_ID", "KEY_ID")
-    key = _env("ASC_KEY_PATH", "ASC_KEY", "KEY_PATH", "KEY")
+def keychain_args() -> list[str]:
+    """`$ASC_KEYCHAIN` names a keychain file other than the login keychain."""
+    chosen = os.environ.get("ASC_KEYCHAIN", "").strip()
+    if "'" in chosen or not chosen.isprintable():  # auth.py quotes it in a command
+        sys.exit("$ASC_KEYCHAIN has a quote or control character in it")
+    return [chosen] if chosen else []
+
+
+def keychain_credentials() -> dict | None:
+    if sys.platform != "darwin":
+        return None
+    found = subprocess.run([SECURITY, "find-generic-password", "-s", KEYCHAIN_SERVICE,
+                            "-a", KEYCHAIN_SERVICE, "-w", *keychain_args()],
+                           text=True, capture_output=True)
+    if found.returncode == 44:  # errSecItemNotFound
+        return None
+    if found.returncode:
+        sys.exit(f"could not read the Keychain [{found.returncode}]: {found.stderr.strip()}")
+    try:
+        item = json.loads(found.stdout)
+        return {"issuerId": item["issuerId"], "keyId": item["keyId"],
+                "privateKey": base64.b64decode(item["privateKeyB64"]).decode()}
+    except (ValueError, KeyError, TypeError):
+        sys.exit(f"the Keychain item \"{KEYCHAIN_SERVICE}\" is damaged; store the key again:\n"
+                 f"  {AUTH} --store <AuthKey.p8> --replace")
+
+
+def find_credentials() -> tuple[dict, str]:
+    """(credentials, where they came from). The two sources are never mixed: an ID
+    from one and a key from the other would only fail as an unexplained 401."""
+    def env(name: str) -> str:
+        return os.environ.get(name, "").strip().strip("\"'")
+    issuer, key_id = env("ASC_ISSUER_ID"), env("ASC_KEY_ID")
+    key = env("ASC_KEY_PATH") or env("ASC_KEY")
     missing = [n for n, v in (("ASC_ISSUER_ID", issuer), ("ASC_KEY_ID", key_id),
                               ("ASC_KEY_PATH", key)) if not v]
-    if missing:
-        sys.exit("missing App Store Connect credentials: " + ", ".join(missing) +
-                 "\n  put them in ~/.config/asc/.env (template: "
-                 f"{TOOLKIT / '.env.example'}) or the environment")
-    if "BEGIN" in key:
-        private_key = key.replace("\\n", "\n")
-    else:
-        path = Path(key).expanduser()
-        if not path.is_absolute():
-            path = (REPO / path).resolve()
-        if not path.exists():
-            sys.exit(f"private key not found: {path}")
-        private_key = path.read_text()
+    if not missing:
+        return ({"issuerId": issuer, "keyId": key_id, "privateKey": read_key(key, REPO)},
+                "the environment")
+    if len(missing) < 3:
+        sys.exit("missing App Store Connect credentials in the environment: "
+                 + ", ".join(missing))
+    stored = keychain_credentials()
+    if stored:
+        return stored, "the macOS Keychain"
+    sys.exit("missing App Store Connect credentials. Store the key once per machine:\n"
+             f"  {AUTH} --store <AuthKey.p8>\n"
+             "or set ASC_ISSUER_ID, ASC_KEY_ID and ASC_KEY_PATH in the environment")
+
+
+def token(credentials: dict | None = None) -> str:
+    """A 20-minute ES256 JWT. Apple rejects any lifetime longer than that."""
+    found = credentials or find_credentials()[0]
     now = int(time.time())
     return jwt.encode(
-        {"iss": issuer, "iat": now, "exp": now + 20 * 60, "aud": "appstoreconnect-v1"},
-        private_key, algorithm="ES256", headers={"kid": key_id, "typ": "JWT"},
+        {"iss": found["issuerId"], "iat": now, "exp": now + 20 * 60,
+         "aud": "appstoreconnect-v1"},
+        found["privateKey"], algorithm="ES256",
+        headers={"kid": found["keyId"], "typ": "JWT"},
     )
 
 
 # -- Client --------------------------------------------------------------------
 
 class ASC:
-    def __init__(self) -> None:
+    def __init__(self, credentials: dict | None = None) -> None:
+        """`credentials` is for `auth.py`, to try a key before storing it."""
         ensure_config()
-        warn_project_env()
+        self._credentials = credentials
+        if credentials is None:
+            warn_old_env()
         self.session = requests.Session()
         self._authorize()
 
     def _authorize(self) -> None:
         self._token_time = time.time()
-        self.session.headers["Authorization"] = f"Bearer {token()}"
+        self.session.headers["Authorization"] = f"Bearer {token(self._credentials)}"
 
     def request(self, method: str, url: str, **kwargs):
         """The raw response, whatever its status. `url` is a path or a full URL."""
