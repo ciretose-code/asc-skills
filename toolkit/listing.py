@@ -29,8 +29,9 @@ fields in
 file when pushing that platform. `--pull --platform MAC_OS` writes only the fields
 that differ from the shared file.
 
-Dry run is the default and prints only the fields that differ, with lengths, so
-a change is obvious and a no-op is silent.
+Dry run is the default and prints a line-by-line diff of every field that differs,
+so nothing is pushed that was not shown. Changed URLs must be https, and a change
+of host is called out.
 
 Apple splits these across two resources, and the split matters:
 
@@ -44,9 +45,11 @@ Apple splits these across two resources, and the split matters:
 from __future__ import annotations
 
 import argparse
+import difflib
 import re
 import sys
 from pathlib import Path
+from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from asc_client import (ASC, APP_PLATFORMS, EDITABLE, LOCALES, PLATFORMS, TOOLKIT,  # noqa: E402
@@ -135,6 +138,29 @@ def render(fields: dict[str, str], locale: str = "en-US", note: str = "") -> str
     return "\n".join(out) + "\n"
 
 
+def visible(line: str) -> str:
+    """Escape what a terminal would hide or act on, e.g. zero-width characters."""
+    return "".join(c if c.isprintable() else c.encode("unicode_escape").decode()
+                   for c in line)
+
+
+def url_host(url: str) -> str | None:
+    """The host of a plain https URL, or None if it isn't one.
+
+    Strict, because browsers and `urlsplit` can disagree about which host an odd
+    URL means (`https://a\\@b/`), and the host is what the user is asked to check.
+    """
+    if "\\" in url or " " in url or not url.isprintable():
+        return None
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return None
+    host = parts.hostname or ""
+    plain = parts.scheme == "https" and "@" not in parts.netloc
+    return host if plain and re.fullmatch(r"[A-Za-z0-9.-]+", host) else None
+
+
 def report(kind: str, wanted: dict, live: dict, keys) -> list[str]:
     changed = []
     for key in keys:
@@ -146,9 +172,18 @@ def report(kind: str, wanted: dict, live: dict, keys) -> list[str]:
             continue
         changed.append(key)
         print(f"  UPDATE  {key}  ({len(old)} -> {len(new)} chars)")
-        if len(new) < 200 and len(old) < 200:
-            print(f"            was: {old!r}")
-            print(f"            now: {new!r}")
+        # Not splitlines(): a change in line endings alone has to show up too.
+        diff = list(difflib.unified_diff(old.split("\n") if old else [],
+                                         new.split("\n") if new else [], lineterm=""))
+        for line in diff[2:]:  # without the ---/+++ file names
+            print(f"            {visible(line)}")
+        if key.endswith("Url") and new:
+            host = url_host(new)
+            if not host:
+                sys.exit(f"{key} must be a plain https:// address: {visible(new)}")
+            old_host = url_host(old) or old
+            if old and old_host != host:
+                print(f"            !! host changes: {visible(old_host)} -> {host}")
     return changed
 
 

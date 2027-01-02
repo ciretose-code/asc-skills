@@ -39,7 +39,7 @@ Canvases: iPhone **886×1920** (all modern sizes; landscape 1920×886), iPad
 1200×1600, Mac/TV 1920×1080. It scales-to-fit and pads with `PAD_COLOR` (use the
 app's background), H.264 High ≤4.0, 30 fps, ~11 Mbps, stereo AAC 256k; adds a
 silent stereo track if the source has none. It prints PASS/FAIL for every spec
-item and the **peak audio level** — `-91 dB`/`-inf` means a silent take: fix the
+item (and exits non-zero on any FAIL) and the **peak audio level** — `-91 dB`/`-inf` means a silent take: fix the
 recording, not the encode. Needs `ffmpeg` (`brew install ffmpeg`).
 
 ## 4. Upload

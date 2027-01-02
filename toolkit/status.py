@@ -161,6 +161,7 @@ def readiness(api: ASC, app: str, version: dict, platform: str) -> list[str]:
         a = attached_data["attributes"]
         check(a.get("processingState") == "VALID", "a processed build is attached",
               f"(build {a.get('version')}, {a.get('processingState')})")
+        check(not a.get("expired"), "the attached build has not expired")
     else:
         check(False, "a processed build is attached",
               "— none attached; pick one under the version's Build section")

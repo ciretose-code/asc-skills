@@ -41,7 +41,8 @@ state prints only `ok`. Then submit new products **with** the next app version
 
 ## Rules the scripts enforce — don't work around them
 
-- **Family Sharing is one-way.** It can be turned on, never off. On→off drift is
+- **Family Sharing is one-way.** It can be turned on, never off. Turning it on for an
+  existing in-app purchase needs `--enable-family-sharing`; ask the user first. On→off drift is
   reported as `!!` and never sent; fix the `.storekit` file instead. Create new
   subscriptions with it off unless the user decides otherwise.
 - **An existing price is never moved** without `--replace-price`. Moving a live
