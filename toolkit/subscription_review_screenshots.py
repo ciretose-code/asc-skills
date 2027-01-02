@@ -33,7 +33,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from asc_client import (ASC, add_config_argument, delivery_failed, delivery_state,  # noqa: E402
-                        md5, product_prefix, project_path, upload)
+                        file_name, md5, product_prefix, project_path, upload)
 
 SHOTS_DIR = project_path("iapReview")
 RESOURCE = "subscriptionAppStoreReviewScreenshots"
@@ -114,7 +114,7 @@ def main() -> None:
         suffix = sub["attributes"].get("productId", "").removeprefix(prefix)
         if args.only and suffix not in args.only:
             continue
-        path = SHOTS_DIR / f"{suffix}.png"
+        path = SHOTS_DIR / f"{file_name(suffix, 'product id')}.png"
         if not path.exists():
             print(f"  !!      no {path.name} in {SHOTS_DIR} for {sub['attributes'].get('productId')}")
             continue

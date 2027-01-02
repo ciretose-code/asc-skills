@@ -39,7 +39,7 @@ from __future__ import annotations
 import argparse
 import sys
 
-from asc_client import (ASC, add_config_argument, product_prefix, project_path,
+from asc_client import (ASC, add_config_argument, file_name, product_prefix, project_path,
                         require_bundle_id, storekit, storekit_path)
 
 # App Store Connect's documented limits. Checking locally names the offending
@@ -85,7 +85,8 @@ def wanted_products(locale: str) -> list[dict]:
         # The review note lives beside the review screenshot, named the same way,
         # so both are version-controlled prose rather than something retyped into
         # a web form. A reviewer who cannot find the purchase rejects it.
-        note_path = project_path("iapReview") / f"{product_id.removeprefix(product_prefix())}.txt"
+        suffix = file_name(product_id.removeprefix(product_prefix()), "product id")
+        note_path = project_path("iapReview") / f"{suffix}.txt"
         note = note_path.read_text().strip() if note_path.exists() else ""
         if len(note) > REVIEW_NOTE_LIMIT:
             sys.exit(f"{product_id}: review note is {len(note)} characters, "

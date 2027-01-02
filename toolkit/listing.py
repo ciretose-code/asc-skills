@@ -53,7 +53,7 @@ from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from asc_client import (ASC, APP_PLATFORMS, EDITABLE, LOCALES, PLATFORMS, TOOLKIT,  # noqa: E402
-                        add_config_argument, project_path)
+                        add_config_argument, file_name, project_path)
 
 LISTING_DIR = project_path("listing")
 BASE_PLATFORM = APP_PLATFORMS[0]  # the platform <locale>.txt describes
@@ -192,7 +192,7 @@ def localizations(api: ASC, path: str) -> dict:
 
 
 def push_locale(api: ASC, app: str, info: dict, version: dict, locale: str, args) -> int:
-    shared = LISTING_DIR / f"{locale}.txt"
+    shared = LISTING_DIR / f"{file_name(locale, 'locale')}.txt"
     # The base platform is the shared file itself; another platform pulls into
     # (and pushes from) an override file layered over it.
     base = args.platform == BASE_PLATFORM

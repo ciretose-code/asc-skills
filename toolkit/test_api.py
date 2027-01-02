@@ -35,6 +35,7 @@ with mock.patch.dict(os.environ, {"ASC_CONFIG": str(PROJECT / "asc.json")}), \
         mock.patch.object(sys, "argv", ["test"]):
     import asc_client
     import app_screenshots
+    import compose_captions
     import creative_assets
     import game_center_achievements
     import iap_review_screenshots
@@ -42,6 +43,7 @@ with mock.patch.dict(os.environ, {"ASC_CONFIG": str(PROJECT / "asc.json")}), \
     import listing
     import status
     import subscription_review_screenshots
+    import subscription_setup
     import version
 
 ENGLISH = {"locale": "en-US", "description": "d", "keywords": "k", "supportUrl": "u",
@@ -593,6 +595,72 @@ class ReviewContactTests(ApiTestCase):
         code, out = self.run_main(version, "--review")
         self.assertEqual(code, 0, out)
         self.assertIn(f"contact from {path}", out)
+
+
+class FileNameTests(ApiTestCase):
+    """Names from files, flags or the API must not lead out of their folder."""
+    OUTSIDE = ("../outside", "/tmp/outside", "a/b", "..", "")
+
+    def refuses(self, call, *args) -> None:
+        with self.assertRaises(SystemExit) as stop:
+            call(*args)
+        self.assertIn("can't be used as a file name", str(stop.exception))
+
+    def test_locales(self) -> None:
+        for locale in self.OUTSIDE:
+            with self.subTest(locale):
+                self.refuses(app_screenshots.files_for, PROJECT, "iphone69", locale)
+                self.refuses(creative_assets.file_for, PROJECT, "header", locale)
+
+    def test_pull_does_not_write_outside_the_listing_folder(self) -> None:
+        target = listing.LISTING_DIR.parent / "outside.txt"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("mine")
+        self.addCleanup(target.unlink)
+        code, out = self.run_main(listing, "--pull", "--force", "--locale", "../outside")
+        self.assertEqual(code, 1, out)
+        self.assertIn("can't be used as a file name", out)
+        self.assertEqual(target.read_text(), "mine")
+
+    def test_product_ids(self) -> None:
+        notes = asc_client.project_path("iapReview")
+        notes.mkdir(parents=True, exist_ok=True)
+        (notes.parent / "private.txt").write_text("not a review note")
+        self.addCleanup((notes.parent / "private.txt").unlink)
+        self.refuses(subscription_setup.review_note, "app.test.../private")
+        with mock.patch.object(iap_setup, "storekit", return_value={"products": [{
+                "productID": "app.test.../private", "type": "NonConsumable",
+                "localizations": [{"locale": "en_US", "displayName": "n", "description": "d"}]}]}):
+            self.refuses(iap_setup.wanted_products, "en-US")
+
+    def test_subscription_ids_from_the_store(self) -> None:
+        self.store.routes["/v1/apps/app/subscriptionGroups"] = [row("subscriptionGroups", "g")]
+        self.store.routes["/v1/subscriptionGroups/g/subscriptions"] = [
+            row("subscriptions", "s", productId="app.test.../private")]
+        code, out = self.run_main(subscription_review_screenshots)
+        self.assertEqual(code, 1, out)
+        self.assertIn("can't be used as a file name", out)
+
+    def test_achievement_ids(self) -> None:
+        self.refuses(game_center_achievements.resolve_image_path, {"id": "../x"}, PROJECT)
+        self.assertEqual(
+            game_center_achievements.resolve_image_path({"id": "app.first.win"}, PROJECT),
+            PROJECT / "app.first.win.png")
+
+    def test_caption_names(self) -> None:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        root = Path(folder.name)
+        (root / "raw").mkdir()
+        captions = root / "captions.json"
+        argv = (str(root / "raw"), str(root / "out"), "--captions", str(captions))
+        captions.write_text(json.dumps({"../outside": "x"}))
+        code, out = self.run_main(compose_captions, *argv)
+        self.assertEqual(code, 1, out)
+        self.assertIn("can't be used as a file name", out)
+        captions.write_text(json.dumps({"01 héro": "x"}))  # an ordinary name still works
+        code, out = self.run_main(compose_captions, *argv)
+        self.assertEqual(code, 0, out)
 
 
 class DemoAccountTests(ApiTestCase):

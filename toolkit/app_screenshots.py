@@ -46,7 +46,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import asset_library  # noqa: E402
 from asc_client import (ASC, APP_PLATFORMS, CONFIG, LOCALES, PLATFORMS,  # noqa: E402
                         add_config_argument, alpha_problem, delivery_failed, delivery_state,
-                        dimensions, ensure_config, md5, project_path, upload)
+                        dimensions, ensure_config, file_name, md5, project_path, upload)
 
 # family -> (screenshotDisplayType, platform, known canvases (portrait w x h), note)
 FAMILIES = {
@@ -98,7 +98,7 @@ def files_for(root: Path, family: str, locale: str) -> tuple:
     if family in patterns:
         rx = re.compile(patterns[family])
         return sorted((f for f in images_in(root) if rx.match(f.name)), key=natural), "pattern"
-    localized = images_in(root / locale / family)
+    localized = images_in(root / file_name(locale, "locale") / family)
     if localized:
         return localized, f"{locale}/{family}"
     return images_in(root / family), f"{family} (shared)"

@@ -29,8 +29,8 @@ scripts live in this plugin, at `<this skill's base directory>/../../toolkit`
   `$ASC_CONFIG`.
 - **`--help` is the interface.** Run it before inventing flags:
   `python3 $T/<script>.py --help` or `zsh $T/<script>.sh --help`.
-- If `python3` fails with an SSL/`_ssl` import error (a broken pyenv/Homebrew
-  OpenSSL), use `/usr/bin/python3`.
+- If `python3` fails with an SSL/`_ssl` import error, its pyenv/Homebrew install is
+  broken: reinstall it. Don't switch to `/usr/bin/python3`, which is too old (3.12+).
 
 ## Steps
 
