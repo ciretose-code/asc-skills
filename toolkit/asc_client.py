@@ -24,6 +24,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -218,7 +219,6 @@ def project_version() -> str | None:
     Highest, not most common: an app target and a test target each contribute
     two build configurations, so a count is a tie.
     """
-    import re
     ensure_config()
     proj = CONFIG.get("xcodeproj")
     candidates = [REPO / proj] if proj else sorted(REPO.glob("*.xcodeproj"))
@@ -319,13 +319,18 @@ class ASC:
         if time.time() - self._token_time >= TOKEN_REFRESH_AFTER:
             self._authorize()
         full = f"{API}{url}" if url.startswith("/") else url
+        # `links.next` is a full URL from a response. Compared as text, not parsed:
+        # URL parsers can disagree about which host an odd URL names.
+        if not full.startswith(f"{API}/"):
+            sys.exit(f"\nrefusing to send the API token to {redact(url)!r}: not {API}")
         try:
-            return self.session.request(method, full, timeout=TIMEOUT, **kwargs)
+            return self.session.request(method, full, timeout=TIMEOUT,
+                                        allow_redirects=False, **kwargs)
         except requests.RequestException as exc:
             sys.exit(f"\n{method} {url} failed: {exc}")
 
     def _check(self, response, context: str):
-        if response.status_code >= 400:
+        if response.status_code >= 300:  # redirects are not followed, so they fail too
             # Apple's errors carry the useful detail in the body, not the status.
             try:
                 errors = response.json().get("errors", [])
@@ -426,6 +431,11 @@ def md5(path: Path) -> str:
     return digest.hexdigest()
 
 
+def redact(text: str) -> str:
+    """Drop URL query strings: an upload URL's query is its signature."""
+    return re.sub(r"\?[^\s'\"<>)]+", "?[redacted]", text)
+
+
 def upload(operations: list, path: Path) -> None:
     """Perform Apple's `uploadOperations` verbatim.
 
@@ -436,17 +446,23 @@ def upload(operations: list, path: Path) -> None:
     blob = path.read_bytes()
     if not operations:
         sys.exit(f"no uploadOperations returned for {path.name}")
+    for op in operations:  # all of them, before any byte is sent
+        if not op["url"].lower().startswith("https://"):
+            sys.exit(f"upload of {path.name} refused: not an https URL: {redact(op['url'])!r}")
+        if op.get("method", "PUT").upper() not in ("PUT", "POST"):
+            sys.exit(f"upload of {path.name} refused: unexpected method {op['method']!r}")
     for op in operations:
         headers = {h["name"]: h["value"] for h in (op.get("requestHeaders") or [])}
         offset, length = op.get("offset", 0), op.get("length", len(blob))
         try:
             response = requests.request(op.get("method", "PUT"), op["url"], headers=headers,
-                                        data=blob[offset:offset + length], timeout=UPLOAD_TIMEOUT)
+                                        data=blob[offset:offset + length], timeout=UPLOAD_TIMEOUT,
+                                        allow_redirects=False)
         except requests.RequestException as exc:
-            sys.exit(f"upload of {path.name} failed: {exc}")
-        if response.status_code >= 400:
+            sys.exit(f"upload of {path.name} failed: {redact(str(exc))}")
+        if response.status_code >= 300:
             sys.exit(f"upload of {path.name} failed [{response.status_code}] "
-                     f"{response.text[:200]}")
+                     f"{redact(response.text[:200])}")
 
 
 def delivery_state(api: ASC, resource_path: str, tries: int = 12) -> str:

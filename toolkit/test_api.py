@@ -36,6 +36,7 @@ with mock.patch.dict(os.environ, {"ASC_CONFIG": str(PROJECT / "asc.json")}), \
     import asc_client
     import app_screenshots
     import creative_assets
+    import game_center_achievements
     import iap_review_screenshots
     import iap_setup
     import listing
@@ -172,6 +173,175 @@ class ClientTests(ApiTestCase):
             with self.assertRaises(SystemExit) as stop:
                 api.get("/v1/apps")
         self.assertIn("GET /v1/apps", str(stop.exception))
+
+    def answer(self, status: int = 200, body: bytes = b"{}", sent: list | None = None):
+        """Make every request return this, recording what was asked for."""
+        def request(session, method, url, **kwargs):
+            if sent is not None:
+                sent.append((url, kwargs))
+                assert len(sent) < 5, "endless requests"
+            response = requests.Response()
+            response.status_code, response._content = status, body
+            return response
+        return mock.patch.object(requests.Session, "request", request)
+
+    def test_the_token_only_goes_to_apple(self) -> None:
+        api = asc_client.ASC()
+        for url in ("https://evil.test/v1/apps", "http://api.appstoreconnect.apple.com/v1/apps",
+                    "https://api.appstoreconnect.apple.com.evil.test/v1/apps",
+                    "https://api.appstoreconnect.apple.com@evil.test/v1/apps"):
+            sent: list = []
+            with self.subTest(url), self.answer(sent=sent):
+                with self.assertRaises(SystemExit) as stop:
+                    api.request("GET", url)
+                self.assertIn("refusing", str(stop.exception))
+                self.assertEqual(sent, [])
+
+    def test_a_next_page_elsewhere_is_refused(self) -> None:
+        api, sent = asc_client.ASC(), []
+        body = b'{"data": [], "links": {"next": "https://evil.test/v1/apps?cursor=2"}}'
+        with self.answer(body=body, sent=sent), self.assertRaises(SystemExit):
+            api.paged("/v1/apps")
+        self.assertEqual([url for url, _ in sent], ["https://api.appstoreconnect.apple.com/v1/apps"])
+
+    def test_a_redirect_is_an_error_and_not_followed(self) -> None:
+        api, sent = asc_client.ASC(), []
+        image = PROJECT / "blob.png"
+        image.write_bytes(b"x")
+        with self.answer(status=302, sent=sent):
+            for call in (lambda: api.get("/v1/apps"), lambda: api.get_soft("/v1/apps"),
+                         lambda: asc_client.upload([{"url": "https://upload.invalid/p"}], image)):
+                with self.assertRaises(SystemExit) as stop:
+                    call()
+                self.assertIn("302", str(stop.exception))
+        self.assertEqual([k.get("allow_redirects") for _, k in sent], [False] * 3)
+
+    def test_unsafe_upload_operations_send_nothing(self) -> None:
+        image = PROJECT / "blob.png"
+        image.write_bytes(b"x")
+        good = {"url": "https://upload.invalid/1"}
+        for bad in ({"url": "http://upload.invalid/2"}, {"url": "file:///etc/hosts"},
+                    {"url": "https://upload.invalid/2", "method": "DELETE"}):
+            sent: list = []
+            with self.subTest(bad), self.answer(sent=sent), self.assertRaises(SystemExit):
+                asc_client.upload([good, bad], image)
+            self.assertEqual(sent, [])
+
+    def test_upload_errors_hide_the_signature(self) -> None:
+        image = PROJECT / "blob.png"
+        image.write_bytes(b"x")
+        error = requests.ConnectionError("Max retries exceeded with url: /p?sig=SECRET&x=1 (refused)")
+        with mock.patch.object(requests.Session, "request", side_effect=error):
+            with self.assertRaises(SystemExit) as stop:
+                asc_client.upload([{"url": "https://upload.invalid/p?sig=SECRET"}], image)
+        self.assertNotIn("SECRET", str(stop.exception))
+        self.assertIn("refused", str(stop.exception))
+
+
+class GameCenterTests(ApiTestCase):
+    LOCALIZATIONS = "/v1/gameCenterAchievements/{}/localizations"
+    IMAGE = "/v2/gameCenterAchievementLocalizations/{}/image"
+
+    def setUp(self) -> None:
+        super().setUp()
+        from PIL import Image
+        gc = game_center_achievements
+        gc.DEFAULT_ICONS_DIR.mkdir(parents=True, exist_ok=True)
+        entries = []
+        for name in ("one", "two"):
+            entries.append({"id": name, "referenceName": name, "title": name,
+                            "description": "d", "points": 5, "hidden": False})
+            Image.new("RGB", (512, 512)).save(gc.DEFAULT_ICONS_DIR / f"{name}.png")
+            self.store.routes[self.LOCALIZATIONS.format(name)] = [
+                row("gameCenterAchievementLocalizations", f"{name}-en", locale="en-US", name=name,
+                    beforeEarnedDescription="d", afterEarnedDescription="d")]
+        gc.ACHIEVEMENTS_JSON.write_text(json.dumps(entries))
+        self.log = gc.DEFAULT_FAILURE_LOG
+        self.log.unlink(missing_ok=True)
+        self.store.routes["/v1/apps/app/gameCenterDetail"] = row("gameCenterDetails", "gcd")
+        self.store.routes["/v1/gameCenterDetails/gcd/gameCenterAchievements"] = [
+            row("gameCenterAchievements", name, vendorIdentifier=name, referenceName=name,
+                points=5, showBeforeEarned=True, repeatable=False) for name in ("one", "two")]
+
+    def sync(self, *argv: str) -> tuple:
+        err = io.StringIO()
+        env = {"ASC_KEY_ID": "k", "ASC_ISSUER_ID": "i", "ASC_KEY_PATH": "-----BEGIN inline-----"}
+        with contextlib.redirect_stderr(err), mock.patch.dict(os.environ, env):
+            code, out = self.run_main(game_center_achievements, *argv)
+        return code, out + err.getvalue()
+
+    def uploads(self) -> int:
+        return sum(path == "/part" for _, path in self.store.writes())
+
+    def test_only_the_exact_bundle_id_is_changed(self) -> None:
+        self.store.routes["/v1/apps"].insert(0, row("apps", "wrong", bundleId="app.test.pro"))
+        code, out = self.sync("--skip-images")
+        self.assertEqual(code, 0, out)
+        self.assertIn("App ID: app\n", out)
+
+    def test_dry_run_writes_nothing(self) -> None:
+        self.store.routes["/v1/gameCenterDetails/gcd/gameCenterAchievements"].pop()
+        code, out = self.sync()
+        self.assertEqual(code, 0, out)
+        self.assertIn("created=1 updated=0 unchanged=1", out)
+        self.assertEqual(self.store.writes(), [])
+        self.assertFalse(self.log.exists())
+
+    def test_icons_are_uploaded(self) -> None:
+        code, out = self.sync("--apply")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.uploads(), 2)
+        self.assertFalse(self.log.exists())
+
+    def test_one_failed_icon_is_logged_and_the_rest_continue(self) -> None:
+        fake, failing = self.store.request, [True]
+
+        def request(session, method, url, **kwargs):
+            if "upload.invalid" in url and failing and failing.pop():
+                response = requests.Response()
+                response.status_code = 403
+                response._content = b"denied for /part?sig=SECRET"
+                response.request = requests.Request(method, url + "?sig=SECRET").prepare()
+                return response
+            return fake(session, method, url, **kwargs)
+        self.store.request = request
+
+        code, out = self.sync("--apply")
+        self.assertEqual(code, 1, out)
+        self.assertIn("errors=1", out)
+        self.assertEqual(self.uploads(), 1)
+        failures = json.loads(self.log.read_text())["failures"]
+        self.assertEqual(list(failures), ["one"])
+        self.assertIn("403", failures["one"]["lastError"])
+        self.assertNotIn("SECRET", self.log.read_text() + out)
+
+        code, out = self.sync("--apply", "--only-failed-images")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.uploads(), 2)
+        self.assertFalse(self.log.exists())
+
+    def test_an_icon_with_alpha_leaves_the_current_one(self) -> None:
+        from PIL import Image
+        Image.new("RGBA", (512, 512)).save(game_center_achievements.DEFAULT_ICONS_DIR / "one.png")
+        self.store.routes[self.IMAGE.format("one-en")] = row(
+            "gameCenterAchievementImages", "old", fileName="one.png", fileSize=1)
+        code, out = self.sync("--apply")
+        self.assertEqual(code, 1, out)
+        self.assertIn("alpha channel", out)
+        self.assertNotIn(("DELETE", "/v2/gameCenterAchievementImages/old"), self.store.writes())
+
+    def test_an_unreadable_current_icon_is_not_taken_as_missing(self) -> None:
+        fake = self.store.request
+
+        def request(session, method, url, **kwargs):
+            response = fake(session, method, url, **kwargs)
+            if url.endswith("/image"):
+                response.status_code = 403
+            return response
+        self.store.request = request
+        code, out = self.sync("--apply")
+        self.assertEqual(code, 1, out)
+        self.assertEqual(self.uploads(), 0)
 
 
 class UploadTests(ApiTestCase):
