@@ -17,13 +17,16 @@ instead of drifting across per-project copies.
 /plugin install asc@asc-skills
 ```
 
-Then, once per machine: put the App Store Connect API key in `~/.config/asc/.env`
-(template: `toolkit/.env.example`) and `python3 -m pip install -r toolkit/requirements.txt`
-(Python 3.12 or newer; versions are pinned with hashes).
+Then, once per machine: `python3 -m pip install -r toolkit/requirements.txt`
+(Python 3.12 or newer; versions are pinned with hashes), then
+`python3 toolkit/auth.py --store AuthKey_XXXX.p8` to put the App Store Connect API key in
+the macOS Keychain. On CI or Linux, set `ASC_ISSUER_ID`, `ASC_KEY_ID` and `ASC_KEY_PATH`.
 In each project, run `/asc:setup`.
 
-**Upgrading:** credentials in a project's `.env` or `Scripts/asc/.env` are no longer read.
-Move them to `~/.config/asc/.env`; `/asc:setup` covers the steps.
+**Upgrading:** no `.env` file is read any more, including `~/.config/asc/.env`. Run
+`python3 toolkit/auth.py --migrate` to move an old key into the Keychain. It checks the key
+with Apple, lists the files you can then delete, and deletes nothing itself. The short names
+`ISSUER_ID`, `KEY_ID`, `KEY_PATH` and `KEY` no longer work as environment variables; add `ASC_`.
 
 ## Skills
 
@@ -48,6 +51,7 @@ Every command documents its flags via `--help`
 
 | Script | Does |
 |---|---|
+| `auth.py` | Check, store or migrate the API key (macOS Keychain) |
 | `status.py` | Read-only submission readiness report; exits non-zero on blockers |
 | `version.py` | Create version, attach build, export compliance, review details, release type, submit |
 | `listing.py` | Push/pull listing copy, per locale and platform |
