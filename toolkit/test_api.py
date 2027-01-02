@@ -403,6 +403,22 @@ class UploadTests(ApiTestCase):
         self.assertEqual(code, 1, out)
         self.assertNotIn("1 uploaded", out)
 
+    def test_flattened_copy_is_removed(self) -> None:
+        from PIL import Image
+        Image.new("RGBA", (1284, 2778)).save(self.shots / "gold.png")
+        self.addCleanup((self.shots / "gold.png").unlink)
+        self.deliver("subscriptionAppStoreReviewScreenshots", self.REJECTED)
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        sub = row("subscriptions", "sub", productId="app.test.gold")
+        args = mock.Mock(replace=False, apply=True)
+        with mock.patch.object(tempfile, "tempdir", temp.name), \
+                contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit):
+            subscription_review_screenshots.push(
+                asc_client.ASC(), sub, self.shots / "gold.png", args)
+        self.assertIn("/part", [path for _, path in self.store.writes()])
+        self.assertEqual(os.listdir(temp.name), [])
+
     def test_subscription_screenshot(self) -> None:
         self.store.routes["/v1/apps/app/subscriptionGroups"] = [row("subscriptionGroups", "g")]
         self.store.routes["/v1/subscriptionGroups/g/subscriptions"] = [
@@ -579,6 +595,31 @@ class ReviewContactTests(ApiTestCase):
         self.assertIn(f"contact from {path}", out)
 
 
+class DemoAccountTests(ApiTestCase):
+    def review(self, text: str) -> tuple:
+        path = asc_client.project_path("review") / "demo_account.txt"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        self.addCleanup(path.unlink, missing_ok=True)
+        return self.run_main(version, "--review", "--apply")
+
+    def test_an_incomplete_account_is_refused(self) -> None:
+        for text, missing in (("user: a\npassword: hunter2\n", "username"),
+                              ("username: a\npassword:\n", "password")):
+            with self.subTest(missing):
+                code, out = self.review(text)
+                self.assertEqual(code, 1, out)
+                self.assertIn(f"demo_account.txt has no {missing}", out)
+                self.assertNotIn("hunter2", out)
+                self.assertEqual(self.store.writes(), [])
+
+    def test_a_complete_account_is_sent(self) -> None:
+        code, out = self.review("username: a\npassword: hunter2\n")
+        self.assertEqual(code, 0, out)
+        sent = self.store.calls[-1][3]["data"]["attributes"]
+        self.assertEqual((sent["demoAccountName"], sent["demoAccountPassword"]), ("a", "hunter2"))
+
+
 class SubmitTests(ApiTestCase):
     def block(self) -> None:
         self.store.routes["/v1/apps/app"]["attributes"]["contentRightsDeclaration"] = None
@@ -655,6 +696,129 @@ class DuoScreenshotTests(ApiTestCase):
             "appAssetLibraryImages", "new", state="FAILED")
         self.assertEqual(self.run_duo("--apply", "--replace")[0], 1)
         self.assertNotIn(("DELETE", "/v1/appAssetLibraryPlacements/old"), self.store.writes())
+
+
+class ReplaceScreenshotTests(ApiTestCase):
+    """--replace against a set that behaves like Apple's: ordered, and full at 10."""
+    LIST = "/v1/appScreenshotSets/set/appScreenshots"
+
+    def setUp(self) -> None:
+        super().setUp()
+        from PIL import Image
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name).resolve()
+        (self.root / "iphone69").mkdir()
+        for number in (1, 2, 3):
+            Image.new("RGB", (1320, 2868)).save(self.root / f"iphone69/0{number}.png")
+        self.answers = {}  # file name -> delivery states in turn, the last one repeating
+        self.fewest = 99   # usable screenshots at the worst moment
+        fake = self.store.request
+
+        def request(session, method, url, **kwargs):
+            path = urlsplit(url).path
+            shots = self.store.routes[self.LIST]
+            response = fake(session, method, url, **kwargs)
+            ident = path.rsplit("/", 1)[-1]
+            if method == "POST" and path == "/v1/appScreenshots":
+                if len(shots) >= 10:
+                    response.status_code = 409
+                    return response
+                name = kwargs["json"]["data"]["attributes"]["fileName"]
+                shots.append(row("appScreenshots", f"new-{name}", fileName=name,
+                                 assetDeliveryState={"state": "AWAITING_UPLOAD"}))
+                response._content = _dumps({"data": {**shots[-1], "attributes": {
+                    "uploadOperations": [{"url": "https://upload.invalid/part"}]}}})
+            elif method == "GET" and path.startswith("/v1/appScreenshots/"):
+                shot = next(s for s in shots if s["id"] == ident)
+                states = self.answers.setdefault(shot["attributes"]["fileName"], ["COMPLETE"])
+                state = states.pop(0) if len(states) > 1 else states[0]
+                shot["attributes"]["assetDeliveryState"] = {
+                    "state": state, "errors": [{"code": "BAD"}] if state == "FAILED" else []}
+                response._content = _dumps({"data": shot})
+                response.status_code = 200
+            elif method == "DELETE" and path.startswith("/v1/appScreenshots/"):
+                shots[:] = [s for s in shots if s["id"] != ident]
+            self.fewest = min(self.fewest, sum(
+                s["attributes"]["assetDeliveryState"]["state"] == "COMPLETE" for s in shots))
+            return response
+        self.store.request = request
+
+    def existing(self, count: int, state: str = "COMPLETE") -> None:
+        self.store.routes[self.LIST] = [
+            row("appScreenshots", f"old{n}", fileName=f"old{n}.png",
+                assetDeliveryState={"state": state}) for n in range(count)]
+
+    def replace(self, *argv: str) -> tuple:
+        code, out = self.run_main(app_screenshots, "--dir", str(self.root), "--locale", "en-US",
+                                  "--only", "iphone69", "--replace", *argv)
+        return code, out, [s["id"] for s in self.store.routes[self.LIST]]
+
+    NEW = ["new-01.png", "new-02.png", "new-03.png"]
+
+    def test_replaces_in_order_and_never_empties_the_set(self) -> None:
+        for count in (1, 3, 8, 10):
+            with self.subTest(count):
+                self.existing(count)
+                self.fewest = 99
+                code, out, left = self.replace("--apply")
+                self.assertEqual((code, left), (0, self.NEW), out)
+                self.assertGreaterEqual(self.fewest, 1)
+
+    def test_a_rejected_image_keeps_the_current_ones(self) -> None:
+        self.existing(3)
+        self.answers["02.png"] = ["FAILED"]
+        code, out, left = self.replace("--apply")
+        self.assertEqual(code, 1, out)
+        self.assertEqual(left, ["old0", "old1", "old2", "new-01.png"])
+        self.assertIn("3 of the previous", out)
+
+    def test_a_rejected_name_with_a_space_is_reported_whole(self) -> None:
+        self.existing(1)
+        (self.root / "iphone69/01.png").rename(self.root / "iphone69/01 hero.png")
+        self.answers["01 hero.png"] = ["FAILED"]
+        _, out, _ = self.replace("--apply")
+        self.assertIn("en-US/iphone69/01 hero.png", out)
+
+    def test_a_full_set_gives_up_only_what_it_must(self) -> None:
+        self.existing(10)
+        self.answers["02.png"] = ["FAILED"]
+        code, _, left = self.replace("--apply")
+        self.assertEqual(code, 1)
+        self.assertEqual(left, [f"old{n}" for n in range(8)] + ["new-01.png"])
+
+    def test_a_failed_upload_keeps_the_current_ones(self) -> None:
+        self.existing(3)
+        with mock.patch.object(app_screenshots, "upload", side_effect=SystemExit("offline")):
+            code, out, left = self.replace("--apply")
+        self.assertEqual(code, 1, out)
+        self.assertEqual(left[:3], ["old0", "old1", "old2"])
+
+    def test_a_late_rejection_keeps_the_current_ones(self) -> None:
+        self.existing(3)
+        self.answers["03.png"] = ["PROCESSING"] * 20 + ["FAILED"]
+        code, out, left = self.replace("--apply")
+        self.assertEqual(code, 1, out)
+        self.assertEqual(left[:3], ["old0", "old1", "old2"])
+
+    def test_too_many_files_change_nothing(self) -> None:
+        self.existing(3)
+        for number in range(4, 12):
+            (self.root / f"iphone69/{number:02}.png").write_bytes(
+                (self.root / "iphone69/01.png").read_bytes())
+        code, out, left = self.replace("--apply")
+        self.assertEqual((code, left), (1, ["old0", "old1", "old2"]), out)
+        self.assertEqual(self.store.writes(), [])
+
+    def test_broken_ones_are_cleared_first(self) -> None:
+        self.existing(10, "AWAITING_UPLOAD")
+        code, out, left = self.replace("--apply")
+        self.assertEqual((code, left), (0, self.NEW), out)
+
+    def test_dry_run_writes_nothing(self) -> None:
+        self.existing(3)
+        code, _, left = self.replace()
+        self.assertEqual((code, left), (0, ["old0", "old1", "old2"]))
 
 
 class CreativeAssetTests(ApiTestCase):

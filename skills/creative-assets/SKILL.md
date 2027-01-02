@@ -41,13 +41,15 @@ Figma, Photoshop, Pixelmator and Sketch are linked there).
 5244×2950, then:
 
 ```sh
+profile="$(mktemp -d)"
 "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new --hide-scrollbars \
-  --user-data-dir="$(mktemp -d)" --force-device-scale-factor=1 --window-size=5244,2950 \
+  --disable-extensions --user-data-dir="$profile" --force-device-scale-factor=1 --window-size=5244,2950 \
   --screenshot="$PWD/universal.png" "file://$PWD/universal.html"
+rm -rf "$profile"
 python3 $T/images.py flatten universal.png      # Chrome may write an alpha channel
 ```
 
-Keep the source beside the export. If the art shows the product's content (a puzzle, a
+Only render HTML written for this, never a page from somewhere else. Keep the source beside the export. If the art shows the product's content (a puzzle, a
 calculation, a map), make sure it is *right*.
 
 ## 3. Check

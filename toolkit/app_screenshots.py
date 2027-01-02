@@ -81,6 +81,9 @@ def natural(path: Path):
     return [int(t) if t.isdigit() else t for t in re.split(r"(\d+)", path.name)]
 
 
+SET_LIMIT = 10  # screenshots per set
+
+
 def images_in(folder: Path) -> list:
     if not folder.is_dir():
         return []
@@ -128,7 +131,8 @@ def screenshot_set(api: ASC, loc_id: str, display_type: str, create: bool):
     return created["data"]["id"], []
 
 
-def put(api: ASC, set_id: str, path: Path) -> str:
+def put(api: ASC, set_id: str, path: Path) -> tuple[str, str]:
+    """(screenshot id, delivery state)"""
     asset = api.post("/v1/appScreenshots", {"data": {
         "type": "appScreenshots",
         "attributes": {"fileName": path.name, "fileSize": path.stat().st_size},
@@ -138,7 +142,52 @@ def put(api: ASC, set_id: str, path: Path) -> str:
     api.patch(f"/v1/appScreenshots/{asset['id']}", {"data": {
         "type": "appScreenshots", "id": asset["id"],
         "attributes": {"uploaded": True, "sourceFileChecksum": md5(path)}}})
-    return delivery_state(api, f"/v1/appScreenshots/{asset['id']}")
+    return asset["id"], delivery_state(api, f"/v1/appScreenshots/{asset['id']}")
+
+
+def replace_set(api: ASC, set_id: str, existing: list, files: list) -> str | None:
+    """Swap the set's screenshots for `files`. Returns why it stopped, or None.
+
+    The current ones go only once the new ones are accepted, so a failure never
+    leaves the set empty. A set holds 10, so a full one has to give up one of its
+    own for each new one that doesn't fit: the last, one at a time.
+    """
+    if len(files) > SET_LIMIT:
+        sys.exit(f"{len(files)} files, but a set holds {SET_LIMIT}; nothing was changed")
+
+    def delete(shot_id: str) -> None:
+        api.delete(f"/v1/appScreenshots/{shot_id}")
+
+    old = []
+    for shot in existing:  # a failed upload shows nothing but still takes up a place
+        state = (shot["attributes"].get("assetDeliveryState") or {}).get("state")
+        if state in ("FAILED", "AWAITING_UPLOAD"):
+            delete(shot["id"])
+        else:
+            old.append(shot["id"])
+
+    new = []  # (id, path, state)
+    for path in files:
+        if old and len(old) + len(new) >= SET_LIMIT:
+            delete(old.pop())
+        shot_id, state = put(api, set_id, path)
+        new.append((shot_id, path, state))
+        if delivery_failed(state):
+            break
+        print(f"  uploaded {path.name}  {state}")
+
+    for shot_id, path, state in new:
+        if state.startswith("still processing"):  # it could yet be refused
+            state = delivery_state(api, f"/v1/appScreenshots/{shot_id}", tries=60)
+        if delivery_failed(state):
+            delete(shot_id)
+        elif not state.startswith("still processing"):
+            continue
+        return (f"{path.name}  {state}\n           kept {len(old)} of the previous "
+                "screenshots beside the new ones; run --replace again to finish")
+    for shot_id in old:
+        delete(shot_id)
+    return None
 
 
 def print_families() -> None:
@@ -153,7 +202,8 @@ def main() -> None:
     add_config_argument(parser)
     parser.add_argument("--apply", action="store_true", help="actually upload")
     parser.add_argument("--replace", action="store_true",
-                        help="delete every existing screenshot in the chosen sets first")
+                        help="swap the existing screenshots in the chosen sets for these; "
+                             "they are deleted once the new ones are accepted")
     parser.add_argument("--only", choices=sorted(FAMILIES), action="append",
                         help="limit to a device family (repeatable)")
     parser.add_argument("--locale", action="append",
@@ -222,9 +272,10 @@ def main() -> None:
             print(f"  UPLOAD  {path.name}  ({size_flag(path, family)}, "
                   f"{path.stat().st_size / 1e6:.2f} MB)")
         if existing:
-            print(f"  DELETE  {len(existing)} existing first")
-        if len(files) > 10:
-            print("  !! more than 10 files; App Store Connect keeps at most 10 per set")
+            print(f"  DELETE  {len(existing)} existing, once the new ones are accepted")
+        if len(files) > SET_LIMIT:
+            print(f"  !! more than {SET_LIMIT} files; App Store Connect keeps at most "
+                  f"{SET_LIMIT} per set")
         print()
         if not args.apply:
             total += len(files)
@@ -240,11 +291,19 @@ def main() -> None:
                 total += 1
             print(f"  placed   {len(images)}\n")
             continue
-        for s in existing:
-            api.delete(f"/v1/appScreenshots/{s['id']}")
         set_id, _ = screenshot_set(api, loc["id"], display_type, create=True)
+        if existing:
+            problem = replace_set(api, set_id, existing, files)
+            if problem:
+                print(f"  !!       {problem}")
+                failed.append(f"{locale}/{family}/{problem.split("  ")[0]}")
+            else:
+                print(f"  removed  {len(existing)} previous")
+                total += len(files)
+            print()
+            continue
         for path in files:
-            state = put(api, set_id, path)
+            _, state = put(api, set_id, path)
             if delivery_failed(state):
                 print(f"  !!       {path.name}  {state}")
                 failed.append(f"{locale}/{family}/{path.name}")
