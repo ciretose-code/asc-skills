@@ -5,4 +5,6 @@ __pycache__/
 .env.*
 !.env.example
 *.p8
+demo_account.txt
+review_contact.txt
 image_upload_failures.json

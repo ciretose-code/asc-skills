@@ -37,6 +37,8 @@ with mock.patch.dict(os.environ, {"ASC_CONFIG": str(PROJECT / "asc.json")}), \
     import app_screenshots
     import creative_assets
     import iap_review_screenshots
+    import iap_setup
+    import listing
     import status
     import subscription_review_screenshots
     import version
@@ -308,6 +310,98 @@ class ReadinessTests(ApiTestCase):
         self.store.routes["/v1/appStoreVersions/ver/build"]["attributes"][
             "usesNonExemptEncryption"] = None
         self.assertBlocked("export compliance")
+
+
+    def test_expired_build_blocks(self) -> None:
+        self.store.routes["/v1/appStoreVersions/ver/build"]["attributes"]["expired"] = True
+        self.assertBlocked("expired")
+
+
+class ListingTests(ApiTestCase):
+    LONG = "First paragraph. " * 20
+
+    def push(self, *argv: str, live: dict | None = None, **fields) -> tuple:
+        if live:
+            self.store.routes["/v1/appStoreVersions/ver/appStoreVersionLocalizations"][0][
+                "attributes"].update(live)
+        listing.LISTING_DIR.mkdir(parents=True, exist_ok=True)
+        path = listing.LISTING_DIR / "en-US.txt"
+        path.write_text(listing.render(fields))
+        self.addCleanup(path.unlink, missing_ok=True)
+        return self.run_main(listing, *argv)
+
+    def test_dry_run_shows_what_changes_in_a_long_field(self) -> None:
+        code, out = self.push(live={"description": f"{self.LONG}\nOld ending.\nSame."},
+                              description=f"{self.LONG}\nNew ending.\nSame.")
+        self.assertEqual(code, 0, out)
+        self.assertRegex(out, r"(?m)^ +-Old ending\.$")
+        self.assertRegex(out, r"(?m)^ +\+New ending\.$")
+        self.assertEqual(self.store.writes(), [])
+
+    def test_hidden_characters_are_visible(self) -> None:
+        _, out = self.push(live={"description": "Same."}, description="Sa\u200bme.\x1b[8m")
+        self.assertIn("+Sa\\u200bme.\\x1b[8m", out)
+
+    def test_changed_url_must_be_https(self) -> None:
+        for url in ("http://app.test/help", "javascript:alert(1)", "https:///help"):
+            with self.subTest(url):
+                code, out = self.push("--apply", live={"supportUrl": "https://app.test"},
+                                      supportUrl=url)
+                self.assertEqual(code, 1, out)
+                self.assertIn("supportUrl must be an https:// address", out)
+                self.assertEqual(self.store.writes(), [])
+
+    def test_changed_host_is_called_out(self) -> None:
+        code, out = self.push(live={"supportUrl": "https://app.test/help"},
+                              supportUrl="https://app.test@other.test/help")
+        self.assertEqual(code, 0, out)
+        self.assertIn("!! host changes: app.test -> other.test", out)
+
+    def test_same_host_is_not_called_out(self) -> None:
+        _, out = self.push(live={"supportUrl": "https://app.test/help"},
+                           supportUrl="https://app.test/support")
+        self.assertIn("+https://app.test/support", out)
+        self.assertNotIn("host changes", out)
+
+
+class FamilySharingTests(ApiTestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        path = PROJECT / "App.storekit"
+        path.write_text(json.dumps({"products": [{
+            "productID": "app.test.pro", "type": "NonConsumable", "referenceName": "Pro",
+            "familyShareable": True, "displayPrice": "1.99",
+            "localizations": [{"locale": "en_US", "displayName": "Pro", "description": "All"}]}]}))
+        self.addCleanup(path.unlink)
+        self.store.routes["/v1/apps/app/inAppPurchasesV2"] = [
+            row("inAppPurchases", "iap", productId="app.test.pro", name="Pro",
+                familySharable=False)]
+        self.store.routes["/v2/inAppPurchases/iap/inAppPurchaseLocalizations"] = [
+            row("inAppPurchaseLocalizations", "loc", locale="en-US", name="Pro",
+                description="All")]
+
+    def test_turning_it_on_needs_the_flag(self) -> None:
+        code, out = self.run_main(iap_setup, "--skip-price", "--apply")
+        self.assertEqual(code, 1, out)
+        self.assertIn("--enable-family-sharing", out)
+        self.assertEqual(self.store.writes(), [])
+
+    def test_the_flag_turns_it_on(self) -> None:
+        code, out = self.run_main(iap_setup, "--skip-price", "--apply", "--enable-family-sharing")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.store.writes(), [("PATCH", "/v2/inAppPurchases/iap")])
+        self.assertEqual(self.store.calls[-1][3]["data"]["attributes"], {"familySharable": True})
+
+
+class ReviewContactTests(ApiTestCase):
+    def test_contact_file_in_use_is_named(self) -> None:
+        path = asc_client.project_path("review") / "review_contact.txt"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("email: a@app.test\n")
+        self.addCleanup(path.unlink)
+        code, out = self.run_main(version, "--review")
+        self.assertEqual(code, 0, out)
+        self.assertIn(f"contact from {path}", out)
 
 
 class SubmitTests(ApiTestCase):

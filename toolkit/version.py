@@ -207,6 +207,9 @@ def main() -> None:
     # -- App Review details ----------------------------------------------------
     if args.review:
         want = wanted_review()
+        contact = find_contact()
+        if contact:
+            print(f"  contact from {contact}")
         if not any(k.startswith("contact") for k in want):
             print("  !!      no review_contact.txt found (project review folder or ~/.config/asc/)")
         detail = (api.get_soft(f"/v1/appStoreVersions/{vid}/appStoreReviewDetail") or {}).get("data")

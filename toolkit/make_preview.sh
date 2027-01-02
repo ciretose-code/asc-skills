@@ -8,7 +8,8 @@ Usage: make_preview.sh <input.mov> [out.mp4] [start-seconds] [duration-seconds]
 
 Encode a device screen recording into an App Store App Preview. Scales to fit
 and pads rather than stretching, then prints PASS/FAIL for every Apple spec
-item plus the peak audio level (silence means re-record, not re-encode).
+item plus the peak audio level (silence means re-record, not re-encode). Exits
+non-zero if any item fails.
 
 Arguments:
   input.mov          Source recording (iOS Screen Recording recommended)
@@ -47,13 +48,26 @@ OUT="${2:-${IN:r}-preview.mp4}"
 START="${3:-0}"
 DUR="${4:-28}"
 
-command -v ffmpeg >/dev/null || { echo "ffmpeg not found — brew install ffmpeg"; exit 1; }
-[[ -f "$IN" ]] || { echo "no such file: $IN"; exit 1; }
-
 # The app's background, so any padding reads as part of the frame.
 PAD_COLOR="${PAD_COLOR:-0xFFFFFF}"
 CANVAS="${CANVAS:-886x1920}"
+
+# These go into ffmpeg's filter and options, so accept only the expected shapes.
+need() {
+  [[ "$2" =~ $3 ]] || { echo "$1 must look like $4 (got: $2)" >&2; exit 1; }
+}
+need CANVAS "$CANVAS" '^[0-9]{2,4}x[0-9]{2,4}$' 886x1920
+need PAD_COLOR "$PAD_COLOR" '^0x[0-9A-Fa-f]{6}$' 0xFFFFFF
+need start-seconds "$START" '^[0-9]+(\.[0-9]+)?$' 2.5
+need duration-seconds "$DUR" '^[0-9]+(\.[0-9]+)?$' 28
 CW="${CANVAS%x*}"; CH="${CANVAS#*x}"
+
+# A leading dash would read as an option.
+[[ "$IN" == -* ]] && IN="./$IN"
+[[ "$OUT" == -* ]] && OUT="./$OUT"
+
+command -v ffmpeg >/dev/null || { echo "ffmpeg not found — brew install ffmpeg"; exit 1; }
+[[ -f "$IN" ]] || { echo "no such file: $IN"; exit 1; }
 
 # A silent stereo track is synthesised when the recording has none: the spec
 # wants an enabled stereo audio track, and a video with no audio stream at all
@@ -111,7 +125,10 @@ audio = next((s for s in probe["streams"] if s["codec_type"] == "audio"), None)
 dur, size = float(probe["format"]["duration"]), int(probe["format"]["size"])
 num, den = (int(x) for x in video["r_frame_rate"].split("/"))
 fps = num / den
+failed = []
 def check(ok, label):
+    if not ok:
+        failed.append(label)
     print(f"  {'PASS' if ok else 'FAIL'}  {label}")
 check((video["width"], video["height"]) == (cw, ch), f"{cw}x{ch} (got {video['width']}x{video['height']})")
 check(15 <= dur <= 30, f"15-30s (got {dur:.1f}s)")
@@ -121,4 +138,6 @@ check(int(video.get("level", 0)) <= 40, f"level <=4.0 (got {int(video.get('level
 check(audio is not None and audio["channels"] == 2, "stereo audio track present")
 check(audio is not None and audio["codec_name"] == "aac", f"AAC audio (got {audio and audio['codec_name']})")
 check(size <= 500 * 1024 * 1024, f"<=500 MB (got {size/1e6:.1f} MB)")
+if failed:
+    sys.exit(1)
 PY

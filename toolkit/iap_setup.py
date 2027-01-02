@@ -10,6 +10,7 @@ of truth is the only way to keep them matching.
     iap_setup.py                         # dry run: prints a plan, writes nothing
     iap_setup.py --apply                 # writes
     iap_setup.py --apply --replace-price # move an existing price
+    iap_setup.py --apply --enable-family-sharing  # turn it on; it can never be turned off
     iap_setup.py --skip-price            # product + copy only (e.g. just fix localizations)
 
 The App Review note for each product is `<paths.iapReview>/<suffix>.txt`, the
@@ -146,6 +147,9 @@ def main() -> None:
     parser.add_argument("--bundle-id")
     parser.add_argument("--replace-price", action="store_true",
                         help="move the price even if a schedule already exists")
+    parser.add_argument("--enable-family-sharing", action="store_true",
+                        help="turn Family Sharing on for an existing product "
+                             "(permanent: Apple never allows turning it off)")
     parser.add_argument("--skip-price", action="store_true",
                         help="create the product and copy, leave pricing for the UI")
     args = parser.parse_args()
@@ -170,8 +174,8 @@ def main() -> None:
                                    f"{'on' if product['familySharable'] else 'off'})"))
         else:
             # Family sharing is a customer-facing promise, and it is one-way:
-            # it can be turned on later but NEVER off again. So off -> on is a
-            # plannable update, while on -> off is reported and never sent —
+            # it can be turned on later but NEVER off again. So off -> on needs
+            # its own flag, while on -> off is reported and never sent —
             # the fix for that drift is the .storekit file, not the store.
             actual = found["attributes"].get("familySharable")
             if actual is not None and bool(actual) != product["familySharable"]:
@@ -179,10 +183,14 @@ def main() -> None:
                     print(f"  !!      {product['productID']}: Family Sharing is ON in App Store "
                           "Connect but off in the .storekit file. It cannot be turned off; "
                           "set familyShareable true in the .storekit file to match.")
+                elif args.enable_family_sharing:
+                    entry["steps"].append(
+                        ("UPDATE", "familySharable", "off -> on (permanent)"))
                 else:
                     entry["steps"].append(
-                        ("UPDATE", "familySharable",
-                         f"{actual} -> {product['familySharable']}"))
+                        ("!!", "familySharable",
+                         f"off in App Store Connect, on in {storekit_path().name}; turning it "
+                         "on is permanent — pass --enable-family-sharing to do it"))
             actualName = (found["attributes"].get("name") or "").strip()
             if actualName and actualName != product["referenceName"]:
                 entry["steps"].append(
@@ -254,8 +262,8 @@ def main() -> None:
               + ". Re-run with --apply to write.")
         return
     if blocked:
-        sys.exit("\nrefusing to apply while a price disagrees; "
-                 "re-run with --replace-price if that is intended")
+        sys.exit("\nrefusing to apply while an item above is marked !!; "
+                 "re-run with the flag it names if that is intended")
     if not writes:
         print("\nnothing to do")
         return
