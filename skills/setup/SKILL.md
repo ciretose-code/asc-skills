@@ -42,8 +42,7 @@ scripts live in this plugin, at `<this skill's base directory>/../../toolkit`
       Never put the `.p8` inside a repo or `~/Code`.
    5. Copy `$T/.env.example` to `~/.config/asc/.env` and set `ASC_ISSUER_ID`,
       `ASC_KEY_ID`, and `ASC_KEY_PATH` (path to the `.p8`, or paste the PEM
-      inline). A project `.env` or legacy `Scripts/asc/.env` overrides this
-      file, so delete stale ones.
+      inline). A `.env` inside the project is never read.
 2. **Deps:** `python3 -m pip install -r $T/requirements.txt` (Python 3.12+).
 3. **Project config:** copy `$T/asc.example.json` to the repo root as `asc.json`.
    Fill `bundleId`, `platforms` (`IOS`, `MAC_OS`, `TV_OS`, `VISION_OS`),
@@ -67,7 +66,20 @@ scripts live in this plugin, at `<this skill's base directory>/../../toolkit`
 Map its existing folders in asc.json `paths` (e.g. `"listing": "Marketing/listing"`)
 and flat screenshot names via `screenshots.patterns` — no files need moving. Run
 each replaced script's dry run through `$T` and confirm it reports `ok`/no changes
-before deleting the old copy. The legacy `Scripts/asc/.env` is still read.
+before deleting the old copy.
+
+**Credentials in a project `.env` or `Scripts/asc/.env` are no longer read**, and the
+scripts print a note when they find some. Never open or print these files yourself.
+Have the user:
+
+1. Move `ASC_ISSUER_ID`, `ASC_KEY_ID` and `ASC_KEY_PATH` to `~/.config/asc/.env`. Make
+   the key path absolute, and move the `.p8` to `~/.config/asc/` if it is in the repo.
+   Older files may use `ISSUER_ID`, `KEY_ID` and `KEY_PATH`; add the `ASC_` prefix.
+2. If `~/.config/asc/.env` already holds a *different* key, don't overwrite it. Ask
+   which one this app needs, and export the project's own key in the environment.
+3. Put any `ASC_BUNDLE_ID` in asc.json as `bundleId`.
+4. Run `python3 $T/status.py`, then remove the old values once it works. If the
+   `.env` or `.p8` was ever committed, revoke that key in App Store Connect.
 
 ## Common mistakes
 

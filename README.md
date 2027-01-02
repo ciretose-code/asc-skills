@@ -22,6 +22,9 @@ Then, once per machine: put the App Store Connect API key in `~/.config/asc/.env
 (Python 3.12 or newer; versions are pinned with hashes).
 In each project, run `/asc:setup`.
 
+**Upgrading:** credentials in a project's `.env` or `Scripts/asc/.env` are no longer read.
+Move them to `~/.config/asc/.env`; `/asc:setup` covers the steps.
+
 ## Skills
 
 | Skill | For |

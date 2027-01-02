@@ -36,13 +36,12 @@ from typing import Optional
 try:
     import jwt
     import requests
-    from dotenv import load_dotenv
 except ImportError:
     sys.exit("Install dependencies first:  python3 -m pip install -r "
              f"{Path(__file__).resolve().parent / 'requirements.txt'}")
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import asc_client  # noqa: E402  (loads credentials from the usual .env files)
+import asc_client  # noqa: E402  (loads credentials from ~/.config/asc/.env)
 
 BUNDLE_ID_DEFAULT = asc_client.BUNDLE_ID
 BASE_URL = "https://api.appstoreconnect.apple.com/v1"
@@ -721,6 +720,7 @@ def main() -> None:
     if args.skip_images and args.only_failed_images:
         parser.error("--only-failed-images cannot be combined with --skip-images")
 
+    asc_client.warn_project_env()
     key_id = require_env("ASC_KEY_ID")
     issuer_id = require_env("ASC_ISSUER_ID")
     key_path = require_env("ASC_KEY_PATH")

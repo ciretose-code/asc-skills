@@ -9,9 +9,12 @@ the copy and images live — is read from that file. See `asc.example.json`.
 Credentials are looked up in this order, first hit wins per value:
 
   1. the environment (`ASC_ISSUER_ID`, `ASC_KEY_ID`, `ASC_KEY_PATH`)
-  2. `<project>/.env`, then the legacy `<project>/Scripts/asc/.env`
-  3. `~/.config/asc/.env` — the recommended home, because one key with the
+  2. `~/.config/asc/.env` — the recommended home, because one key with the
      **App Manager** role works for every app on the team
+
+A `.env` inside the project is never loaded: it could set a proxy and CA bundle
+and so hand the API token to whoever wrote it. `warn_project_env` points out one
+that used to supply credentials.
 
 `ASC_KEY_PATH` may be a path to the `.p8` (recommended: `~/.config/asc/`, mode
 600) or the PEM pasted inline.
@@ -28,7 +31,7 @@ from pathlib import Path
 try:
     import jwt  # PyJWT
     import requests
-    from dotenv import load_dotenv
+    from dotenv import dotenv_values, load_dotenv
 except ImportError:  # pragma: no cover - dependency hint
     sys.exit("needs PyJWT, cryptography, requests and python-dotenv:\n  "
              "python3 -m pip install -r "
@@ -231,10 +234,34 @@ def project_version() -> str | None:
 
 # -- Credentials ---------------------------------------------------------------
 
-for env_file in (REPO / ".env", REPO / "Scripts" / "asc" / ".env",
-                 Path("~/.config/asc/.env").expanduser()):
-    if env_file.exists():
-        load_dotenv(env_file, override=False)  # earlier files and the environment win
+GLOBAL_ENV = Path("~/.config/asc/.env").expanduser()
+if GLOBAL_ENV.exists():
+    load_dotenv(GLOBAL_ENV, override=False)  # the environment wins
+
+
+def warn_project_env() -> None:
+    """Say so when a project `.env` that used to supply credentials is ignored.
+
+    Said even when other credentials are found: the project file used to win, so
+    the key in use may have changed. Names only, never values; and nothing for a
+    `.env` that belongs to something else.
+    """
+    for path in (REPO / ".env", REPO / "Scripts" / "asc" / ".env"):
+        try:
+            names = dotenv_values(path, interpolate=False) if path.is_file() else {}
+        except (OSError, UnicodeDecodeError):
+            continue
+        if not any(n.startswith("ASC_") or n in ("ISSUER_ID", "KEY_ID", "KEY_PATH")
+                   for n in names):
+            continue
+        print(f"note: {path} is no longer read.\n"
+              "  Move its ASC_ISSUER_ID, ASC_KEY_ID and ASC_KEY_PATH to ~/.config/asc/.env, with an\n"
+              "  absolute key path, then remove them here. If this project needs a different key\n"
+              "  from your other apps, export those variables in the environment instead.",
+              file=sys.stderr)
+        if "ASC_BUNDLE_ID" in names:
+            print("  ASC_BUNDLE_ID is not a credential: set \"bundleId\" in asc.json.",
+                  file=sys.stderr)
 
 
 def _env(*names: str) -> str | None:
@@ -279,6 +306,7 @@ def token() -> str:
 class ASC:
     def __init__(self) -> None:
         ensure_config()
+        warn_project_env()
         self.session = requests.Session()
         self._authorize()
 
