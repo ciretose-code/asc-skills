@@ -343,17 +343,22 @@ class ListingTests(ApiTestCase):
         self.assertIn("+Sa\\u200bme.\\x1b[8m", out)
 
     def test_changed_url_must_be_https(self) -> None:
-        for url in ("http://app.test/help", "javascript:alert(1)", "https:///help"):
+        for url in ("http://app.test/help", "javascript:alert(1)", "https:///help",
+                    # Browsers and urlsplit disagree on the host, or it is disguised.
+                    "https://evil.test\\@app.test/", "https://app.test@evil.test/",
+                    "https://evil.test\x1b[8m/", "https://app.test/a b",
+                    "https://\u0430pp.test/", "https://app.test/\u200bhelp"):
             with self.subTest(url):
                 code, out = self.push("--apply", live={"supportUrl": "https://app.test"},
                                       supportUrl=url)
                 self.assertEqual(code, 1, out)
-                self.assertIn("supportUrl must be an https:// address", out)
+                self.assertIn("supportUrl must be a plain https:// address", out)
+                self.assertNotIn("\x1b", out)
                 self.assertEqual(self.store.writes(), [])
 
     def test_changed_host_is_called_out(self) -> None:
         code, out = self.push(live={"supportUrl": "https://app.test/help"},
-                              supportUrl="https://app.test@other.test/help")
+                              supportUrl="https://other.test/help")
         self.assertEqual(code, 0, out)
         self.assertIn("!! host changes: app.test -> other.test", out)
 

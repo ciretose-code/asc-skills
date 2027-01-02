@@ -145,12 +145,20 @@ def visible(line: str) -> str:
 
 
 def url_host(url: str) -> str | None:
-    """The host of an https URL, or None if it isn't one."""
+    """The host of a plain https URL, or None if it isn't one.
+
+    Strict, because browsers and `urlsplit` can disagree about which host an odd
+    URL means (`https://a\\@b/`), and the host is what the user is asked to check.
+    """
+    if "\\" in url or " " in url or not url.isprintable():
+        return None
     try:
         parts = urlsplit(url)
-        return parts.hostname if parts.scheme == "https" else None
     except ValueError:
         return None
+    host = parts.hostname or ""
+    plain = parts.scheme == "https" and "@" not in parts.netloc
+    return host if plain and re.fullmatch(r"[A-Za-z0-9.-]+", host) else None
 
 
 def report(kind: str, wanted: dict, live: dict, keys) -> list[str]:
@@ -172,7 +180,7 @@ def report(kind: str, wanted: dict, live: dict, keys) -> list[str]:
         if key.endswith("Url") and new:
             host = url_host(new)
             if not host:
-                sys.exit(f"{key} must be an https:// address: {visible(new)}")
+                sys.exit(f"{key} must be a plain https:// address: {visible(new)}")
             old_host = url_host(old) or old
             if old and old_host != host:
                 print(f"            !! host changes: {visible(old_host)} -> {host}")
